@@ -317,9 +317,3 @@ Script text is untrusted. A semantic provider's passages are untrusted, whicheve
 `GEMINI_API_KEY` and `storage_state` files are local secrets. They are not in git.
 
 SQL values are bound parameters. The statement text is not built by joining a path or an id into the string.
-
----
-
-## Out of scope
-
-Node, a users table, more than one studio, account rotation, a Redis cluster, WebSocket, five services for one GPU, ranked and overlapping clips as two rules at once, a stealth uploader, and React or heavy frontend frameworks.
