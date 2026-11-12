@@ -1,0 +1,96 @@
+from pathlib import Path
+
+import pytest
+
+from domain.job import (
+    CurrentStep,
+    Job,
+    JobError,
+    JobStatus,
+    job_at_step,
+    job_complete,
+    job_fail,
+    job_new,
+)
+from domain.source import url_source
+
+
+def _pending():
+    return job_new("abc123", url_source("https://example.com/a.mp4"))
+
+
+def test_new_job_is_pending() -> None:
+    job = _pending()
+    assert job.status is JobStatus.PENDING
+    assert job.current_step is None
+    assert job.output_path is None
+    assert job.error is None
+
+
+def test_completed_without_output_is_illegal() -> None:
+    with pytest.raises(JobError):
+        Job(
+            id="abc123",
+            source=url_source("https://example.com/a.mp4"),
+            status=JobStatus.COMPLETED,
+            current_step=CurrentStep.RENDER,
+            output_path=None,
+            error=None,
+        )
+
+
+def test_failed_without_error_is_illegal() -> None:
+    with pytest.raises(JobError):
+        Job(
+            id="abc123",
+            source=url_source("https://example.com/a.mp4"),
+            status=JobStatus.FAILED,
+            current_step=CurrentStep.SCRIPT,
+            output_path=None,
+            error=None,
+        )
+
+
+def test_processing_without_step_is_illegal() -> None:
+    with pytest.raises(JobError):
+        Job(
+            id="abc123",
+            source=url_source("https://example.com/a.mp4"),
+            status=JobStatus.PROCESSING,
+            current_step=None,
+            output_path=None,
+            error=None,
+        )
+
+
+def test_at_step_then_complete(tmp_path: Path) -> None:
+    output = tmp_path / "captioned.mp4"
+    job = job_at_step(_pending(), CurrentStep.PROBE)
+    assert job.status is JobStatus.PROCESSING
+    job = job_at_step(job, CurrentStep.ALIGN)
+    job = job_complete(job, output)
+    assert job.status is JobStatus.COMPLETED
+    assert job.current_step is CurrentStep.RENDER
+    assert job.output_path == output
+
+
+def test_complete_while_pending_is_illegal() -> None:
+    with pytest.raises(JobError):
+        job_complete(_pending(), Path("captioned.mp4"))
+
+
+def test_fail_keeps_step() -> None:
+    job = job_at_step(_pending(), CurrentStep.SCRIPT)
+    failed = job_fail(job, "gemini request failed")
+    assert failed.status is JobStatus.FAILED
+    assert failed.current_step is CurrentStep.SCRIPT
+    assert failed.error == "gemini request failed"
+
+
+def test_completed_cannot_fail(tmp_path: Path) -> None:
+    job = job_complete(
+        job_at_step(_pending(), CurrentStep.RENDER),
+        tmp_path / "captioned.mp4",
+    )
+    with pytest.raises(JobError):
+        job_fail(job, "too late")

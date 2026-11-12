@@ -1,0 +1,118 @@
+import os
+from pathlib import Path
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from psycopg.rows import dict_row
+from redis import Redis
+from rq import Queue
+
+from domain.job import CurrentStep, job_at_step, job_fail
+from door.main import create_app
+from ledger import ensure_schema, fetch_job, save_job
+from rail import SERIALIZER
+
+DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql://pipeline:pipeline@127.0.0.1:5434/pipeline_test",
+)
+ADMIN_DATABASE_URL = os.environ.get(
+    "TEST_ADMIN_DATABASE_URL",
+    "postgresql://pipeline:pipeline@127.0.0.1:5434/pipeline",
+)
+REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://127.0.0.1:6379/1")
+QUEUE_NAME = "studio"
+WAITING_LIMIT = 5
+
+
+@pytest.fixture(scope="session", autouse=True)
+def pipeline_test_database() -> None:
+    with psycopg.connect(ADMIN_DATABASE_URL, autocommit=True) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM pg_database WHERE datname = 'pipeline_test'"
+        ).fetchone()
+        if exists is None:
+            conn.execute("CREATE DATABASE pipeline_test")
+    with psycopg.connect(DATABASE_URL) as conn:
+        ensure_schema(conn)
+
+
+@pytest.fixture
+def rail(tmp_path: Path):
+    queue = Queue(QUEUE_NAME, connection=Redis.from_url(REDIS_URL), serializer=SERIALIZER)
+    queue.empty()
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute("TRUNCATE jobs")
+    with TestClient(create_app(tmp_path, DATABASE_URL, redis_url=REDIS_URL)) as client:
+        yield client, queue
+    queue.empty()
+
+
+def _counts() -> tuple[int, int]:
+    with psycopg.connect(DATABASE_URL) as conn:
+        waiting = conn.execute(
+            "SELECT count(*) FROM jobs WHERE status = 'PENDING'"
+        ).fetchone()
+        total = conn.execute("SELECT count(*) FROM jobs").fetchone()
+        return int(waiting[0]), int(total[0])
+
+
+def _fill(client: TestClient) -> list[str]:
+    ids = []
+    for number in range(WAITING_LIMIT):
+        created = client.post(
+            "/jobs",
+            json={"sourceType": "url", "url": f"https://example.com/{number}.mp4"},
+        )
+        assert created.status_code == 200
+        ids.append(created.json()["id"])
+    return ids
+
+
+def test_sixth_waiting_job_is_refused(rail) -> None:
+    client, queue = rail
+    _fill(client)
+    assert _counts() == (WAITING_LIMIT, WAITING_LIMIT)
+    assert len(queue) == WAITING_LIMIT
+
+    refused = client.post(
+        "/jobs", json={"sourceType": "url", "url": "https://example.com/sixth.mp4"}
+    )
+    assert refused.status_code == 429
+    assert refused.json() == {"detail": "too many jobs waiting"}
+    assert _counts() == (WAITING_LIMIT, WAITING_LIMIT)
+    assert len(queue) == WAITING_LIMIT
+
+
+@pytest.mark.parametrize(
+    ("payload", "status"),
+    [
+        ({"sourceType": "url", "url": "file:///C:/secret.mp4"}, 400),
+        ({}, 422),
+    ],
+)
+def test_a_bad_body_at_the_cap_is_still_rejected(rail, payload: dict, status: int) -> None:
+    client, queue = rail
+    _fill(client)
+    response = client.post("/jobs", json=payload)
+    assert response.status_code == status
+    assert _counts() == (WAITING_LIMIT, WAITING_LIMIT)
+    assert len(queue) == WAITING_LIMIT
+
+
+def test_a_job_that_left_pending_frees_a_slot(rail) -> None:
+    client, queue = rail
+    ids = _fill(client)
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        waiting = fetch_job(conn, ids[0])
+        assert waiting is not None
+        save_job(conn, job_fail(job_at_step(waiting, CurrentStep.PROBE), "stopped"))
+
+    admitted = client.post(
+        "/jobs", json={"sourceType": "url", "url": "https://example.com/again.mp4"}
+    )
+    assert admitted.status_code == 200
+    assert admitted.json()["id"]
+    assert _counts() == (WAITING_LIMIT, WAITING_LIMIT + 1)
+    assert len(queue) == WAITING_LIMIT + 1
