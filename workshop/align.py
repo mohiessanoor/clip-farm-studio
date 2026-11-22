@@ -1,10 +1,17 @@
-"""Stamp Gemini's script onto the wav. Whisper-family alignment owns clocks, not words."""
+"""Stamp the script onto the wav. The aligner owns the clocks. The ears own the words."""
 
+import wave
 from pathlib import Path
 
+import numpy as np
 import stable_whisper
 
 from workshop.transcript import Transcript, TranscriptError, Word, transcript_from_words, write_transcript
+
+# Multilingual small. small.en has no Japanese tokens.
+_MODEL_NAME = "small"
+_SPOKEN_LANGUAGES = frozenset({"en", "ja"})
+_DETECT_SECONDS = 30
 
 
 class AlignError(Exception):
@@ -18,9 +25,27 @@ def _model():
     global _MODEL
     if _MODEL is None:
         _MODEL = stable_whisper.load_faster_whisper(
-            "small.en", device="cpu", compute_type="int8"
+            _MODEL_NAME, device="cpu", compute_type="int8"
         )
     return _MODEL
+
+
+def _detection_audio(wav_path: Path) -> np.ndarray:
+    """First 30 seconds of the 16 kHz mono wav, as float samples."""
+    with wave.open(str(wav_path), "rb") as handle:
+        if handle.getnchannels() != 1 or handle.getsampwidth() != 2 or handle.getframerate() != 16000:
+            raise AlignError("aligner expected 16 kHz mono wav")
+        frames = handle.readframes(16000 * _DETECT_SECONDS)
+    if not frames:
+        raise AlignError("aligner wav is empty")
+    return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def _spoken_language(wav_path: Path) -> str:
+    language, _probability, _rest = _model().detect_language(_detection_audio(wav_path))
+    if language not in _SPOKEN_LANGUAGES:
+        raise AlignError(f"spoken language is {language}")
+    return language
 
 
 def _word_clocks(part: object, duration_seconds: float) -> tuple[float, float] | None:
@@ -35,12 +60,13 @@ def _word_clocks(part: object, duration_seconds: float) -> tuple[float, float] |
     return start, end
 
 
-def words_from_alignment(script_text: str, wav_path: Path, duration_seconds: float) -> list[Word]:
+def words_from_alignment(script_text: str, wav_path: Path, duration_seconds: float) -> tuple[list[Word], str]:
+    language = _spoken_language(wav_path)
     try:
         result = _model().align(
             str(wav_path),
             script_text,
-            language="en",
+            language=language,
         )
     except Exception as exc:
         raise AlignError("aligner failed") from exc
@@ -57,7 +83,7 @@ def words_from_alignment(script_text: str, wav_path: Path, duration_seconds: flo
         words.append(Word(start=start, end=end, text=text))
     if not words:
         raise AlignError("aligner returned no word times")
-    return words
+    return words, language
 
 
 def align_script(
@@ -66,9 +92,9 @@ def align_script(
     duration_seconds: float,
     destination_dir: Path,
 ) -> Transcript:
-    words = words_from_alignment(script_text, wav_path, duration_seconds)
+    words, language = words_from_alignment(script_text, wav_path, duration_seconds)
     try:
-        transcript = transcript_from_words(words, duration_seconds, language="en")
+        transcript = transcript_from_words(words, duration_seconds, language=language)
     except TranscriptError as exc:
         raise AlignError(str(exc)) from exc
     write_transcript(transcript, destination_dir)

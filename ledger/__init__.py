@@ -4,8 +4,10 @@ from pathlib import Path
 
 import psycopg
 
+from domain.clip import Clip
 from domain.job import CurrentStep, Job, JobStatus
 from domain.source import PathSource, UrlSource
+from domain.upload import Platform, Upload, UploadStatus
 
 
 def ensure_schema(conn: psycopg.Connection) -> None:
@@ -29,6 +31,32 @@ def ensure_schema(conn: psycopg.Connection) -> None:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS generated_clips (
+            job_id TEXT NOT NULL REFERENCES jobs (id),
+            position INTEGER NOT NULL,
+            start_seconds DOUBLE PRECISION NOT NULL,
+            end_seconds DOUBLE PRECISION NOT NULL,
+            passage TEXT NOT NULL,
+            path TEXT NOT NULL,
+            PRIMARY KEY (job_id, position)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS uploads (
+            job_id TEXT NOT NULL REFERENCES jobs (id),
+            clip_position INTEGER NOT NULL,
+            platform TEXT NOT NULL CHECK (platform IN ('youtube', 'instagram', 'tiktok')),
+            status TEXT NOT NULL CHECK (status IN ('uploading', 'uploaded', 'failed')),
+            error TEXT,
+            public_url TEXT,
+            PRIMARY KEY (job_id, clip_position, platform)
+        )
+        """
+    )
     conn.commit()
 
 #conn.execute(sql, parameters) prevents sql injection by using seperate arguments. %s and job_id...
@@ -41,16 +69,16 @@ def insert_job(conn: psycopg.Connection, job: Job) -> None:
         source_type = "url"
         source_value = job.source.url
     step = None if job.current_step is None else job.current_step.value
-    output = None if job.output_path is None else str(job.output_path)
     conn.execute(
         """
         INSERT INTO jobs (
-            id, source_type, source_value, status, current_step, output_path, error
+            id, source_type, source_value, status, current_step, error
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s)
         """,
-        (job.id, source_type, source_value, job.status.value, step, output, job.error),
+        (job.id, source_type, source_value, job.status.value, step, job.error),
     )
+    _replace_clips(conn, job)
     conn.commit()
 
 
@@ -66,15 +94,16 @@ def count_waiting(conn: psycopg.Connection) -> int:
 def save_job(conn: psycopg.Connection, job: Job) -> None:
     """Write the worker's transition. The source columns stay as inserted."""
     step = None if job.current_step is None else job.current_step.value
-    output = None if job.output_path is None else str(job.output_path)
     updated = conn.execute(
         """
         UPDATE jobs
-        SET status = %s, current_step = %s, output_path = %s, error = %s
+        SET status = %s, current_step = %s, error = %s
         WHERE id = %s
         """,
-        (job.status.value, step, output, job.error, job.id),
+        (job.status.value, step, job.error, job.id),
     )
+    if updated.rowcount == 1:
+        _replace_clips(conn, job)
     conn.commit()
     if updated.rowcount != 1:
         raise RuntimeError(f"job {job.id} is not in the ledger")
@@ -83,7 +112,7 @@ def save_job(conn: psycopg.Connection, job: Job) -> None:
 def fetch_job(conn: psycopg.Connection, job_id: str) -> Job | None:
     row = conn.execute(
         """
-        SELECT id, source_type, source_value, status, current_step, output_path, error
+        SELECT id, source_type, source_value, status, current_step, error
         FROM jobs
         WHERE id = %s
         """,
@@ -91,16 +120,47 @@ def fetch_job(conn: psycopg.Connection, job_id: str) -> Job | None:
     ).fetchone()
     if row is None:
         return None
-    return _job_from_row(row)
+    clip_rows = conn.execute(
+        """
+        SELECT start_seconds, end_seconds, passage, path
+        FROM generated_clips
+        WHERE job_id = %s
+        ORDER BY position
+        """,
+        (job_id,),
+    ).fetchall()
+    clips = tuple(
+        Clip(
+            start=row_clip["start_seconds"],
+            end=row_clip["end_seconds"],
+            text=row_clip["passage"],
+            path=Path(row_clip["path"]),
+        )
+        for row_clip in clip_rows
+    )
+    return _job_from_row(row, clips)
 
 
-def _job_from_row(row: dict) -> Job:
+def _replace_clips(conn: psycopg.Connection, job: Job) -> None:
+    conn.execute("DELETE FROM generated_clips WHERE job_id = %s", (job.id,))
+    for position, clip in enumerate(job.clips):
+        conn.execute(
+            """
+            INSERT INTO generated_clips (
+                job_id, position, start_seconds, end_seconds, passage, path
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (job.id, position, clip.start, clip.end, clip.text, str(clip.path)),
+        )
+
+
+def _job_from_row(row: dict, clips: tuple[Clip, ...]) -> Job:
     if row["source_type"] == "path":
         source: PathSource | UrlSource = PathSource(path=Path(row["source_value"]))
     else:
         source = UrlSource(url=row["source_value"])
     step = row["current_step"]
-    output = row["output_path"]
     ##ensure domain model is used and not the database row. in interest of shared language and trust via post init for wider program.
     ##everyone uses job.status, job.current_step etc and not something else with each their own type ie json tuples etc.
     return Job(
@@ -108,6 +168,47 @@ def _job_from_row(row: dict) -> Job:
         source=source,
         status=JobStatus(row["status"]),
         current_step=None if step is None else CurrentStep(step),
-        output_path=None if output is None else Path(output),
+        clips=clips,
         error=row["error"],
     )
+
+
+def fetch_upload(conn: psycopg.Connection, job_id: str, clip_id: str, platform: str) -> Upload | None:
+    row = conn.execute(
+        """
+        SELECT job_id, clip_position, platform, status, error, public_url
+        FROM uploads
+        WHERE job_id = %s AND clip_position = %s AND platform = %s
+        """,
+        (job_id, int(clip_id), platform),
+    ).fetchone()
+    if row is None:
+        return None
+    return Upload(
+        job_id=row["job_id"],
+        clip_id=str(row["clip_position"]),
+        platform=Platform(row["platform"]),
+        status=UploadStatus(row["status"]),
+        error=row["error"],
+        public_url=row["public_url"],
+    )
+
+
+def save_upload(conn: psycopg.Connection, upload: Upload) -> None:
+    conn.execute(
+        """
+        INSERT INTO uploads (job_id, clip_position, platform, status, error, public_url)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        ON CONFLICT (job_id, clip_position, platform)
+        DO UPDATE SET status = EXCLUDED.status, error = EXCLUDED.error, public_url = EXCLUDED.public_url
+        """,
+        (
+            upload.job_id,
+            int(upload.clip_id),
+            upload.platform.value,
+            upload.status.value,
+            upload.error,
+            upload.public_url,
+        ),
+    )
+    conn.commit()

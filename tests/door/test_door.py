@@ -35,7 +35,7 @@ def pipeline_test_database() -> None:
 @pytest.fixture
 def client(tmp_path: Path):
     with psycopg.connect(DATABASE_URL) as conn:
-        conn.execute("TRUNCATE jobs")
+        conn.execute("TRUNCATE jobs CASCADE")
     with TestClient(create_app(tmp_path, DATABASE_URL)) as test_client:
         yield test_client
 
@@ -73,7 +73,7 @@ def test_path_under_root_is_pending(client: TestClient, tmp_path: Path) -> None:
         "source": {"sourceType": "path", "path": str(expected.path)},
         "status": "PENDING",
         "current_step": None,
-        "output_path": None,
+        "clips": [],
         "error": None,
     }
     assert _job_count() == 1
@@ -92,7 +92,7 @@ def test_https_url_is_pending(client: TestClient) -> None:
         "source": {"sourceType": "url", "url": "https://example.com/a.mp4"},
         "status": "PENDING",
         "current_step": None,
-        "output_path": None,
+        "clips": [],
         "error": None,
     }
 
@@ -187,6 +187,6 @@ def test_a_new_process_reads_the_stored_ticket(client: TestClient, tmp_path: Pat
         "source": {"sourceType": "path", "path": str(expected.path)},
         "status": "PENDING",
         "current_step": None,
-        "output_path": None,
+        "clips": [],
         "error": None,
     }

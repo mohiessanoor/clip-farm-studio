@@ -12,7 +12,8 @@ _MODEL: WhisperModel | None = None
 def _model() -> WhisperModel:
     global _MODEL
     if _MODEL is None:
-        _MODEL = WhisperModel("small.en", device="cpu", compute_type="int8")
+        # Multilingual small, same family as the aligner. small.en has no Japanese tokens.
+        _MODEL = WhisperModel("small", device="cpu", compute_type="int8")
     return _MODEL
 
 

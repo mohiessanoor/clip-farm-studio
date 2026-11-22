@@ -18,8 +18,12 @@ from rq import Queue
 
 from domain.job import job_new, job_snapshot
 from domain.source import SourceError, path_source, url_source
-from ledger import count_waiting, ensure_schema, fetch_job, insert_job
-from rail import QUEUE_NAME, SERIALIZER, job_events_channel, run
+from domain.upload import Platform, UploadError, request_upload, upload_snapshot
+from ledger import count_waiting, ensure_schema, fetch_job, fetch_upload, insert_job, save_upload
+from rail import QUEUE_NAME, SERIALIZER, job_events_channel, run, upload_run
+
+# RQ's default fuse is 180 seconds. A full cook outlives that.
+JOB_TIMEOUT_SECONDS = 2 * 60 * 60
 
 
 class PathRequest(BaseModel):
@@ -40,6 +44,12 @@ class UrlRequest(BaseModel):
 JobRequest = Annotated[
     Union[PathRequest, UrlRequest], Field(discriminator="sourceType")
 ]
+
+
+class UploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    platform: Literal["youtube", "instagram", "tiktok"]
 
 TERMINAL = {"COMPLETED", "FAILED"}
 WAITING_LIMIT = 5
@@ -95,10 +105,38 @@ def create_app(media_root: Path, database_url: str, redis_url: str | None = None
         insert_job(app.state.db, job)
         if app.state.queue is not None:
             try:
-                app.state.queue.enqueue(run, job.id)
+                app.state.queue.enqueue(run, job.id, job_timeout=JOB_TIMEOUT_SECONDS)
             except RedisError as exc:
                 raise HTTPException(status_code=503, detail="rail unreachable") from exc
         return {"id": job.id}
+
+    @app.post("/jobs/{job_id}/clips/{clip_id}/upload")
+    def create_upload(job_id: str, clip_id: str, body: UploadRequest):
+        job = fetch_job(app.state.db, job_id)
+        if job is None or not clip_id.isdigit() or int(clip_id) >= len(job.clips):
+            raise HTTPException(status_code=404, detail="clip not found")
+        clip = job.clips[int(clip_id)]
+        if not clip.path.is_file():
+            raise HTTPException(status_code=400, detail="clip file is missing")
+        platform = Platform(body.platform)
+        current = fetch_upload(app.state.db, job_id, clip_id, platform.value)
+        try:
+            upload = request_upload(current, job_id, clip_id, platform)
+        except UploadError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        save_upload(app.state.db, upload)
+        if app.state.queue is not None:
+            try:
+                app.state.queue.enqueue(
+                    upload_run,
+                    job_id,
+                    clip_id,
+                    platform.value,
+                    job_timeout=JOB_TIMEOUT_SECONDS,
+                )
+            except RedisError as exc:
+                raise HTTPException(status_code=503, detail="rail unreachable") from exc
+        return upload_snapshot(upload)
 
     @app.get("/jobs/{job_id}")
     def get_job(job_id: str):

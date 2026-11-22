@@ -47,7 +47,7 @@ def rail(tmp_path: Path):
     queue = Queue(QUEUE_NAME, connection=Redis.from_url(REDIS_URL), serializer=SERIALIZER)
     queue.empty()
     with psycopg.connect(DATABASE_URL) as conn:
-        conn.execute("TRUNCATE jobs")
+        conn.execute("TRUNCATE jobs CASCADE")
     with TestClient(create_app(tmp_path, DATABASE_URL, redis_url=REDIS_URL)) as client:
         yield client, queue
     queue.empty()
@@ -59,7 +59,7 @@ def _view(job_id: str, source: Path, status: str, step: str | None, error: str |
         "source": {"sourceType": "path", "path": str(source)},
         "status": status,
         "current_step": step,
-        "output_path": None,
+        "clips": [],
         "error": error,
     }
 

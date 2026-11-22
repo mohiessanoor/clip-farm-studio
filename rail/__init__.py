@@ -7,9 +7,10 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
+from domain.clip import Clip
 from domain.job import CurrentStep, Job, job_at_step, job_complete, job_fail, job_snapshot
-from domain.source import PathSource
-from ledger import fetch_job, save_job
+from domain.source import PathSource, UrlSource
+from ledger import fetch_job, fetch_upload, save_job, save_upload
 
 QUEUE_NAME = "studio"
 SERIALIZER = "json"
@@ -39,16 +40,22 @@ class CookError(Exception):
     """The worker could not produce an output file."""
 
 
-def cook(job: Job) -> Path:
-    """A local file can enter the workshop. Anything else fails the job."""
+def cook(job: Job) -> tuple[Clip, ...]:
+    """A local file can enter the workshop. A URL is acquired first."""
     source = job.source
+    from workshop.render import render_file
+
+    if isinstance(source, UrlSource):
+        from workshop.acquire import acquire_url
+
+        tray = Path("out") / f"render_{job.id}"
+        media = acquire_url(source.url, tray)
+        return render_file(media, job.id)
     if not isinstance(source, PathSource):
         raise CookError("source has not been acquired")
     if not source.path.is_file():
         raise CookError(f"source file is missing: {source.path}")
-    from workshop.render import render_file
-
-    return render_file(source.path)
+    return render_file(source.path, job.id)
 
 
 def run(job_id: str) -> None:
@@ -74,3 +81,29 @@ def run(job_id: str) -> None:
         finished = job_complete(working, output)
         save_job(conn, finished)
         announce(finished)
+
+
+def upload_run(job_id: str, clip_id: str, platform_value: str) -> None:
+    """Post one clip. The publisher owns its badge. A failure leaves the job."""
+    import asyncio
+
+    from domain.upload import Platform, upload_failed, upload_posted
+    from workshop.upload import publisher_for
+
+    database_url = os.environ.get("DATABASE_URL")
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is not set")
+    platform = Platform(platform_value)
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        job = fetch_job(conn, job_id)
+        upload = fetch_upload(conn, job_id, clip_id, platform_value)
+        if job is None or upload is None:
+            raise RuntimeError(f"upload {job_id} {clip_id} {platform_value} is not in the ledger")
+        clip = job.clips[int(clip_id)]
+        try:
+            public_url = asyncio.run(publisher_for(platform)(clip))
+        except Exception as exc:
+            message = str(exc).strip() or exc.__class__.__name__
+            save_upload(conn, upload_failed(upload, message))
+            raise
+        save_upload(conn, upload_posted(upload, public_url))

@@ -10,5 +10,6 @@ pytest>=8.0.0
 redis>=5.0.0
 rq>=2.0.0
 ultralytics>=8.4.0
+yt-dlp>=2026.10.26
 
 

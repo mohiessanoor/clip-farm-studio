@@ -43,7 +43,7 @@ def rail(tmp_path: Path):
     queue = Queue(QUEUE_NAME, connection=Redis.from_url(REDIS_URL), serializer=SERIALIZER)
     queue.empty()
     with psycopg.connect(DATABASE_URL) as conn:
-        conn.execute("TRUNCATE jobs")
+        conn.execute("TRUNCATE jobs CASCADE")
     with TestClient(create_app(tmp_path, DATABASE_URL, redis_url=REDIS_URL)) as client:
         yield client, queue
     queue.empty()
@@ -65,7 +65,7 @@ def test_valid_post_enqueues_the_job_id(rail) -> None:
     assert snapshot.status_code == 200
     assert snapshot.json()["status"] == "PENDING"
     assert snapshot.json()["current_step"] is None
-    assert snapshot.json()["output_path"] is None
+    assert snapshot.json()["clips"] == []
 
     tickets = queue.jobs
     assert len(tickets) == 1

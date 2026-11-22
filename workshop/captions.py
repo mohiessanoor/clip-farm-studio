@@ -96,6 +96,8 @@ def burn_captions(video_path: Path, transcript: Transcript, destination_dir: Pat
             filtergraph,
             "-c:v",
             "libx264",
+            "-pix_fmt",
+            "yuv420p",
             "-c:a",
             "copy",
             str(output),

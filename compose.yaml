@@ -1,0 +1,80 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pipeline
+      POSTGRES_PASSWORD: pipeline
+      POSTGRES_DB: pipeline
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pipeline -d pipeline"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  door:
+    build: .
+    image: clip-farm-studio:cook
+    command: ["uvicorn", "door.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      DATABASE_URL: postgresql://pipeline:pipeline@postgres:5432/pipeline
+      REDIS_URL: redis://redis:6379/0
+      MEDIA_ROOT: /media
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./media:/media
+      - ./out:/app/out
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build: .
+    image: clip-farm-studio:cook
+    command: ["python", "-m", "rail"]
+    environment:
+      DATABASE_URL: postgresql://pipeline:pipeline@postgres:5432/pipeline
+      REDIS_URL: redis://redis:6379/0
+      MEDIA_ROOT: /media
+      WORKER_BURST: "false"
+      WHISPER_LARGE_V3_TURBO: ${WHISPER_LARGE_V3_TURBO:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      UNIVERSAL_2: ${UNIVERSAL_2:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      DEEPSEEK: ${DEEPSEEK:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      WORD_SCRIPT: ${WORD_SCRIPT:-}
+      UPLOAD_SESSION_DIR: /sessions
+      INSTAGRAM_ACCESS_TOKEN: ${INSTAGRAM_ACCESS_TOKEN:-}
+      INSTAGRAM_USER_ID: ${INSTAGRAM_USER_ID:-}
+      YOUTUBE_REFRESH_TOKEN: ${YOUTUBE_REFRESH_TOKEN:-}
+      YOUTUBE_CLIENT_FILE: /config/youtube-client.json
+    volumes:
+      - ./media:/media
+      - ./out:/app/out
+      - C:/Users/essan/clip-farm-sessions:/sessions:ro
+      - C:/Users/essan/clip-farm-config:/config:ro
+    depends_on:
+      door:
+        condition: service_healthy

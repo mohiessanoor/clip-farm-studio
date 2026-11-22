@@ -1,0 +1,181 @@
+"""One clip becomes a public YouTube video."""
+
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from domain.clip import Clip
+from domain.upload import UploadError
+
+_TITLE_LIMIT = 100
+_CAPTION_LIMIT = 5000
+_TOKEN_URL = "https://oauth2.googleapis.com/token"
+_INSERT_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
+
+
+def insert_body(clip: Clip) -> dict[str, object]:
+    """The insert body. Unset privacyStatus defaults to public, so the field is sent."""
+    text = " ".join(clip.text.split())
+    return {
+        "snippet": {
+            "title": (text or "clip")[:_TITLE_LIMIT],
+            "description": clip.text[:_CAPTION_LIMIT],
+        },
+        "status": {
+            "privacyStatus": "public",
+            "selfDeclaredMadeForKids": False,
+        },
+    }
+
+
+def publish_video(clip: Clip) -> str:
+    """Resumable videos.insert. One session, then the file, then the watch URL."""
+    refresh_token = _env("YOUTUBE_REFRESH_TOKEN")
+    client = _desktop_client()
+    if not clip.path.is_file():
+        raise UploadError("youtube clip file is missing")
+    access_token = _access_token(client, refresh_token)
+    session = _open_session(access_token, clip)
+    video_id = _send_file(session, access_token, clip)
+    return f"https://youtu.be/{video_id}"
+
+
+def _env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise UploadError(f"{name} is not set")
+    return value
+
+
+def _desktop_client() -> dict[str, str]:
+    path = Path(_env("YOUTUBE_CLIENT_FILE"))
+    if not path.is_file():
+        raise UploadError("youtube client file is missing")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise UploadError("youtube client file is not JSON") from exc
+    installed = data.get("installed") if isinstance(data, dict) else None
+    if not isinstance(installed, dict):
+        raise UploadError("youtube client file is not a desktop client")
+    client_id = str(installed.get("client_id") or "").strip()
+    client_secret = str(installed.get("client_secret") or "").strip()
+    if not client_id or not client_secret:
+        raise UploadError("youtube client file is not a desktop client")
+    return {"client_id": client_id, "client_secret": client_secret}
+
+
+def _access_token(client: dict[str, str], refresh_token: str) -> str:
+    body = urllib.parse.urlencode(
+        {
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+            "client_id": client["client_id"],
+            "client_secret": client["client_secret"],
+        }
+    ).encode()
+    status, _headers, payload = _open(
+        urllib.request.Request(
+            _TOKEN_URL,
+            data=body,
+            method="POST",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+    )
+    token = _json(status, payload, "youtube refresh failed").get("access_token")
+    if not token:
+        raise UploadError("youtube refresh did not return an access token")
+    return str(token)
+
+
+def _open_session(access_token: str, clip: Clip) -> str:
+    body = json.dumps(insert_body(clip)).encode()
+    status, headers, payload = _open(
+        urllib.request.Request(
+            _INSERT_URL,
+            data=body,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json; charset=UTF-8",
+                "X-Upload-Content-Length": str(clip.path.stat().st_size),
+                "X-Upload-Content-Type": "video/mp4",
+            },
+        )
+    )
+    if status >= 400:
+        raise _failure("youtube upload failed", status, payload)
+    session = headers.get("location", "").strip()
+    if not session:
+        raise UploadError("youtube upload session is missing")
+    return session
+
+
+def _send_file(session: str, access_token: str, clip: Clip) -> str:
+    size = clip.path.stat().st_size
+    status, _headers, payload = _open(
+        urllib.request.Request(
+            session,
+            data=clip.path.read_bytes(),
+            method="PUT",
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "video/mp4",
+                "Content-Length": str(size),
+            },
+        )
+    )
+    video_id = _json(status, payload, "youtube upload failed").get("id")
+    if not video_id:
+        raise UploadError("youtube insert did not return a video id")
+    return str(video_id)
+
+
+def _open(request: urllib.request.Request) -> tuple[int, dict[str, str], bytes]:
+    try:
+        with urllib.request.urlopen(request) as response:
+            headers = {key.lower(): value for key, value in response.headers.items()}
+            return response.status, headers, response.read()
+    except urllib.error.HTTPError as exc:
+        payload = exc.read()
+        raise _failure(_prefix(request.full_url), exc.code, payload) from None
+
+
+def _prefix(url: str) -> str:
+    if url.startswith(_TOKEN_URL):
+        return "youtube refresh failed"
+    return "youtube upload failed"
+
+
+def _json(status: int, payload: bytes, prefix: str) -> dict:
+    if status >= 400:
+        raise _failure(prefix, status, payload)
+    try:
+        parsed = json.loads(payload.decode())
+    except json.JSONDecodeError as exc:
+        raise UploadError(f"{prefix} did not return JSON") from exc
+    if not isinstance(parsed, dict):
+        raise UploadError(f"{prefix} did not return JSON")
+    return parsed
+
+
+def _failure(prefix: str, status: int, payload: bytes) -> UploadError:
+    reason = ""
+    try:
+        parsed = json.loads(payload.decode())
+    except json.JSONDecodeError:
+        parsed = None
+    if isinstance(parsed, dict):
+        error = parsed.get("error")
+        if isinstance(error, str):
+            reason = parsed.get("error_description") or error
+        elif isinstance(error, dict):
+            reason = str(error.get("message") or "")
+    reason = " ".join(str(reason).split())[:200]
+    detail = f"{prefix} ({status})"
+    if reason:
+        detail = f"{detail} {reason}"
+    return UploadError(detail)

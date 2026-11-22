@@ -44,7 +44,7 @@ def rail(tmp_path: Path):
     queue = Queue(QUEUE_NAME, connection=Redis.from_url(REDIS_URL), serializer=SERIALIZER)
     queue.empty()
     with psycopg.connect(DATABASE_URL) as conn:
-        conn.execute("TRUNCATE jobs")
+        conn.execute("TRUNCATE jobs CASCADE")
     with TestClient(create_app(tmp_path, DATABASE_URL, redis_url=REDIS_URL)) as client:
         yield client, queue
     queue.empty()
@@ -83,7 +83,7 @@ def test_worker_records_a_missing_file_as_failed(rail, tmp_path: Path) -> None:
         "source": {"sourceType": "path", "path": str(source.path)},
         "status": "FAILED",
         "current_step": "probe",
-        "output_path": None,
+        "clips": [],
         "error": f"source file is missing: {source.path}",
     }
     assert len(queue) == 0

@@ -1,6 +1,7 @@
 """Measure a media file into one probe label."""
 
 import json
+import math
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -13,6 +14,9 @@ class ProbeError(Exception):
 MAX_DURATION_SECONDS = 4 * 60 * 60
 LISTEN_CHUNK_SECONDS = 10 * 60
 ALIGN_SAMPLE_RATE = 16_000
+# A speech call that accepts at most 120 seconds and 8 MiB of 16-bit PCM wav.
+SPEECH_CHUNK_SECONDS = 110
+SPEECH_CHUNK_MAX_BYTES = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -117,15 +121,37 @@ def duration_of(report: dict) -> float:
     return duration
 
 
+def aspect_ratios(video: dict, width: int, height: int) -> tuple[str, str]:
+    """Square pixels when the container does not state an aspect ratio."""
+    raw_sar = video.get("sample_aspect_ratio")
+    if raw_sar in (None, "N/A"):
+        sar = Ratio(1, 1)
+    else:
+        sar = parse_fraction(raw_sar, ":")
+    raw_dar = video.get("display_aspect_ratio")
+    if raw_dar in (None, "N/A"):
+        numerator = width * sar.num
+        denominator = height * sar.den
+        divisor = math.gcd(numerator, denominator)
+        dar = f"{numerator // divisor}:{denominator // divisor}"
+    else:
+        parsed = parse_fraction(raw_dar, ":")
+        dar = f"{parsed.num}:{parsed.den}"
+    return f"{sar.num}:{sar.den}", dar
+
+
 def probe_from_report(report: dict) -> Probe:
     video = stream_of_type(report, "video")
     if video is None:
         raise ProbeError("missing video stream")
+    width = require_positive_int(video.get("width"), "width")
+    height = require_positive_int(video.get("height"), "height")
+    sample_aspect_ratio, display_aspect_ratio = aspect_ratios(video, width, height)
     return Probe(
-        width=require_positive_int(video.get("width"), "width"),
-        height=require_positive_int(video.get("height"), "height"),
-        sample_aspect_ratio=require_text_fraction(video.get("sample_aspect_ratio"), ":"),
-        display_aspect_ratio=require_text_fraction(video.get("display_aspect_ratio"), ":"),
+        width=width,
+        height=height,
+        sample_aspect_ratio=sample_aspect_ratio,
+        display_aspect_ratio=display_aspect_ratio,
         frame_rate=frame_rate_of(video),
         time_base=parse_fraction(video.get("time_base"), "/"),
         duration_seconds=duration_of(report),
@@ -167,66 +193,3 @@ def write_probe(media_path: Path, destination_dir: Path) -> Probe:
     destination = destination_dir / "probe.json"
     destination.write_text(json.dumps(asdict(probe), indent=2) + "\n", encoding="utf-8")
     return probe
-
-
-def _run_ffmpeg(argv: list[str]) -> None:
-    completed = subprocess.run(argv, check=False, capture_output=True, text=True)
-    if completed.returncode != 0:
-        detail = completed.stderr.strip() or "ffmpeg failed"
-        raise ProbeError(detail)
-
-
-def extract_audio(media_path: Path, destination_dir: Path, probe: Probe) -> Path:
-    if probe.audio is None:
-        raise ProbeError("missing audio")
-    if probe.duration_seconds > MAX_DURATION_SECONDS:
-        raise ProbeError("media longer than 4 hours")
-    destination_dir.mkdir(parents=True, exist_ok=True)
-    destination = destination_dir / "audio.wav"
-    # 16 kHz mono pcm: speech mixdown. Studio wav at 4 hours does not fit Gemini or RAM.
-    _run_ffmpeg(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(media_path),
-            "-map",
-            "0:a:0",
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            str(ALIGN_SAMPLE_RATE),
-            "-c:a",
-            "pcm_s16le",
-            str(destination),
-        ]
-    )
-    return destination
-
-
-def extract_listen_clips(wav_path: Path, destination_dir: Path) -> list[Path]:
-    """10-minute flac slices for Gemini. One clip when the wav is shorter."""
-    listen_dir = destination_dir / "listen"
-    listen_dir.mkdir(parents=True, exist_ok=True)
-    _run_ffmpeg(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(wav_path),
-            "-f",
-            "segment",
-            "-segment_time",
-            str(LISTEN_CHUNK_SECONDS),
-            "-reset_timestamps",
-            "1",
-            "-c:a",
-            "flac",
-            str(listen_dir / "clip_%03d.flac"),
-        ]
-    )
-    clips = sorted(listen_dir.glob("clip_*.flac"))
-    if not clips:
-        raise ProbeError("listen clips missing")
-    return clips
