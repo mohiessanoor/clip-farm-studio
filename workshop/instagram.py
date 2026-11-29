@@ -124,6 +124,10 @@ def _graph(url: str, data: bytes | None, token: str) -> dict:
         raise UploadError(f"instagram publish failed: {exc.reason}") from None
     return json.loads(raw) if raw else {}
 
+#create server to turn clip path into a URL.
+#cloudflared is a tool that creates a tunnel to the server.
+#it is used to bypass the firewall and allow the server to be accessed from the internet.
+#it is used to create a secure connection to the server.
 
 class _OfferedClip:
     def __init__(self, path: Path) -> None:
@@ -174,7 +178,9 @@ class _OfferedClip:
     def __exit__(self, *_) -> None:
         self.close()
 
-
+#encapsulation, hide implementation details of the server just in case it needs to be changed.
+#the caller should ask for capability rather than implementation, how the capability is achieved.
+#publishreel asks for capbiltity. _offered_clip provides capability. _offeredClip implements capability.
 def _offered_clip(path: Path) -> _OfferedClip:
     return _OfferedClip(path)
 
@@ -204,7 +210,7 @@ def _handler_for(path: Path) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Type", "video/mp4")
             self.send_header("Content-Length", str(path.stat().st_size))
             self.end_headers()
-
+        #no console spam. hide infrastructure noise. expose business events like reel published, upload failed.
         def log_message(self, format: str, *args) -> None:
             return
 

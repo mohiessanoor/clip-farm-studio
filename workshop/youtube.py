@@ -15,7 +15,7 @@ _CAPTION_LIMIT = 5000
 _TOKEN_URL = "https://oauth2.googleapis.com/token"
 _INSERT_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
 
-
+#how should a clip appear on youtube?
 def insert_body(clip: Clip) -> dict[str, object]:
     """The insert body. Unset privacyStatus defaults to public, so the field is sent."""
     text = " ".join(clip.text.split())
@@ -30,13 +30,13 @@ def insert_body(clip: Clip) -> dict[str, object]:
         },
     }
 
-
+#orchestrator function. clean dependency chain.
 def publish_video(clip: Clip) -> str:
-    """Resumable videos.insert. One session, then the file, then the watch URL."""
-    refresh_token = _env("YOUTUBE_REFRESH_TOKEN")
-    client = _desktop_client()
+    """Resumable videos.insert. One session, then the file, then the watch URL."""    
     if not clip.path.is_file():
         raise UploadError("youtube clip file is missing")
+    refresh_token = _env("YOUTUBE_REFRESH_TOKEN")
+    client = _desktop_client()
     access_token = _access_token(client, refresh_token)
     session = _open_session(access_token, clip)
     video_id = _send_file(session, access_token, clip)
@@ -68,6 +68,9 @@ def _desktop_client() -> dict[str, str]:
     return {"client_id": client_id, "client_secret": client_secret}
 
 
+
+#headers are metadata about requests. here oauth expects formdata via content type
+#talk to yt oauth server for access token via refresh token. headers serve for interpretation.
 def _access_token(client: dict[str, str], refresh_token: str) -> str:
     body = urllib.parse.urlencode(
         {
@@ -90,7 +93,8 @@ def _access_token(client: dict[str, str], refresh_token: str) -> str:
         raise UploadError("youtube refresh did not return an access token")
     return str(token)
 
-
+#headers are metadata about requests.
+# talk to yt api server and give details and ill give you a temporary upload mailbox. headers serve for authorization
 def _open_session(access_token: str, clip: Clip) -> str:
     body = json.dumps(insert_body(clip)).encode()
     status, headers, payload = _open(
@@ -113,7 +117,7 @@ def _open_session(access_token: str, clip: Clip) -> str:
         raise UploadError("youtube upload session is missing")
     return session
 
-
+#send the file to the upload mailbox. note every req to yt api has to have a token
 def _send_file(session: str, access_token: str, clip: Clip) -> str:
     size = clip.path.stat().st_size
     status, _headers, payload = _open(
@@ -143,7 +147,7 @@ def _open(request: urllib.request.Request) -> tuple[int, dict[str, str], bytes]:
         payload = exc.read()
         raise _failure(_prefix(request.full_url), exc.code, payload) from None
 
-
+#to differentiate between authentication and upload failures. _open is used for both.
 def _prefix(url: str) -> str:
     if url.startswith(_TOKEN_URL):
         return "youtube refresh failed"

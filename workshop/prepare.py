@@ -6,6 +6,7 @@ from pathlib import Path
 from workshop.probe import (
     ALIGN_SAMPLE_RATE,
     LISTEN_CHUNK_SECONDS,
+    LISTEN_OVERLAP_SECONDS,
     MAX_DURATION_SECONDS,
     SPEECH_CHUNK_MAX_BYTES,
     SPEECH_CHUNK_SECONDS,
@@ -50,30 +51,60 @@ def extract_audio(media_path: Path, destination_dir: Path, probe: Probe) -> Path
     return destination
 
 
-def extract_listen_clips(wav_path: Path, destination_dir: Path) -> list[Path]:
-    """10-minute flac slices for Gemini. One clip when the wav is shorter."""
+def listen_windows(duration_seconds: float) -> tuple[tuple[float, float], ...]:
+    """Start and length on the wav. Each next tile starts inside the previous one."""
+    if duration_seconds <= 0:
+        return ()
+    hop = LISTEN_CHUNK_SECONDS - LISTEN_OVERLAP_SECONDS
+    windows: list[tuple[float, float]] = []
+    origin = 0.0
+    index = 0
+    while origin < duration_seconds:
+        length = min(float(LISTEN_CHUNK_SECONDS), duration_seconds - origin)
+        if length <= 0:
+            break
+        windows.append((origin, length))
+        if origin + length >= duration_seconds:
+            break
+        index += 1
+        origin = index * hop
+        if origin >= duration_seconds:
+            break
+    return tuple(windows)
+
+
+def listen_clip_argv(wav_path: Path, start: float, length: float, destination: Path) -> list[str]:
+    return [
+        "ffmpeg",
+        "-y",
+        "-ss",
+        f"{start:.3f}",
+        "-t",
+        f"{length:.3f}",
+        "-i",
+        str(wav_path),
+        "-c:a",
+        "flac",
+        str(destination),
+    ]
+
+
+def extract_listen_clips(
+    wav_path: Path,
+    destination_dir: Path,
+    duration_seconds: float,
+) -> list[Path]:
+    """10-minute flac slices for Gemini, with grout. One clip when the wav is shorter."""
+    windows = listen_windows(duration_seconds)
+    if not windows:
+        raise ProbeError("listen clips missing")
     listen_dir = destination_dir / "listen"
     listen_dir.mkdir(parents=True, exist_ok=True)
-    _run_ffmpeg(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(wav_path),
-            "-f",
-            "segment",
-            "-segment_time",
-            str(LISTEN_CHUNK_SECONDS),
-            "-reset_timestamps",
-            "1",
-            "-c:a",
-            "flac",
-            str(listen_dir / "clip_%03d.flac"),
-        ]
-    )
-    clips = sorted(listen_dir.glob("clip_*.flac"))
-    if not clips:
-        raise ProbeError("listen clips missing")
+    clips: list[Path] = []
+    for index, (start, length) in enumerate(windows):
+        destination = listen_dir / f"clip_{index:03d}.flac"
+        _run_ffmpeg(listen_clip_argv(wav_path, start, length, destination))
+        clips.append(destination)
     return clips
 
 

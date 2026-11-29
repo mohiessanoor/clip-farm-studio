@@ -13,6 +13,7 @@ class ProbeError(Exception):
 
 MAX_DURATION_SECONDS = 4 * 60 * 60
 LISTEN_CHUNK_SECONDS = 10 * 60
+LISTEN_OVERLAP_SECONDS = 8
 ALIGN_SAMPLE_RATE = 16_000
 # A speech call that accepts at most 120 seconds and 8 MiB of 16-bit PCM wav.
 SPEECH_CHUNK_SECONDS = 110

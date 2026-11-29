@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from workshop.script import (
+    Script,
     ScriptError,
     _RETRY_WAITS,
     _Ear,
@@ -107,7 +108,19 @@ def test_a_provider_clock_does_not_enter_the_script() -> None:
         }
     )
     assert script.text == "spoken words"
-    assert set(script.__dataclass_fields__) == {"text"}
+    assert script.parts == ("spoken words",)
+    assert set(script.__dataclass_fields__) == {"text", "parts"}
+
+
+def test_listen_tiles_stay_separate() -> None:
+    script = Script(text="hello world", parts=("hello", "world"))
+    assert script.parts == ("hello", "world")
+    assert script.text == "hello world"
+
+
+def test_joined_text_that_is_not_the_tiles_is_refused() -> None:
+    with pytest.raises(ScriptError, match="listen tiles"):
+        Script(text="nope", parts=("hello", "world"))
 
 
 def test_an_api_call_retries_three_times_then_raises(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,13 +1,17 @@
 """The receipt book. One row per job. Survives the process that wrote it."""
 
+import json
 from pathlib import Path
 
 import psycopg
 
 from domain.clip import Clip
 from domain.job import CurrentStep, Job, JobStatus
+from domain.signal import Signal, SignalKind
 from domain.source import PathSource, UrlSource
 from domain.upload import Platform, Upload, UploadStatus
+from workshop.select import Chooser, Decision
+from workshop.spans import Span
 
 
 def ensure_schema(conn: psycopg.Connection) -> None:
@@ -54,6 +58,35 @@ def ensure_schema(conn: psycopg.Connection) -> None:
             error TEXT,
             public_url TEXT,
             PRIMARY KEY (job_id, clip_position, platform)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS signals (
+            job_id TEXT NOT NULL REFERENCES jobs (id),
+            position INTEGER NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('semantic', 'chat', 'vision')),
+            start_seconds DOUBLE PRECISION NOT NULL,
+            end_seconds DOUBLE PRECISION NOT NULL,
+            score DOUBLE PRECISION NOT NULL,
+            metadata_json TEXT NOT NULL,
+            PRIMARY KEY (job_id, position)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS decisions (
+            job_id TEXT NOT NULL REFERENCES jobs (id),
+            position INTEGER NOT NULL,
+            start_seconds DOUBLE PRECISION NOT NULL,
+            end_seconds DOUBLE PRECISION NOT NULL,
+            passage TEXT NOT NULL,
+            score DOUBLE PRECISION NOT NULL,
+            chooser TEXT NOT NULL CHECK (chooser IN ('even', 'selector')),
+            cells_json TEXT NOT NULL,
+            PRIMARY KEY (job_id, position)
         )
         """
     )
@@ -212,3 +245,114 @@ def save_upload(conn: psycopg.Connection, upload: Upload) -> None:
         ),
     )
     conn.commit()
+
+
+def save_signals(conn: psycopg.Connection, job_id: str, signals: tuple[Signal, ...]) -> None:
+    conn.execute("DELETE FROM signals WHERE job_id = %s", (job_id,))
+    for position, signal in enumerate(signals):
+        if signal.job_id != job_id:
+            raise RuntimeError("signal job id does not match the ledger job id")
+        conn.execute(
+            """
+            INSERT INTO signals (
+                job_id, position, kind, start_seconds, end_seconds, score, metadata_json
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                job_id,
+                position,
+                signal.kind.value,
+                signal.start,
+                signal.end,
+                signal.score,
+                json.dumps(signal.metadata),
+            ),
+        )
+    conn.commit()
+
+
+def fetch_signals(conn: psycopg.Connection, job_id: str) -> tuple[Signal, ...]:
+    rows = conn.execute(
+        """
+        SELECT kind, start_seconds, end_seconds, score, metadata_json
+        FROM signals
+        WHERE job_id = %s
+        ORDER BY position
+        """,
+        (job_id,),
+    ).fetchall()
+    return tuple(
+        Signal(
+            job_id=job_id,
+            kind=SignalKind(row["kind"]),
+            start=row["start_seconds"],
+            end=row["end_seconds"],
+            score=row["score"],
+            metadata=_metadata(row["metadata_json"]),
+        )
+        for row in rows
+    )
+
+
+def _metadata(raw: str) -> dict[str, object]:
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise RuntimeError("signal metadata in ledger is not a dict")
+    return parsed
+
+
+def save_decisions(
+    conn: psycopg.Connection, job_id: str, decisions: tuple[Decision, ...]
+) -> None:
+    conn.execute("DELETE FROM decisions WHERE job_id = %s", (job_id,))
+    for position, decision in enumerate(decisions):
+        conn.execute(
+            """
+            INSERT INTO decisions (
+                job_id, position, start_seconds, end_seconds, passage, score, chooser, cells_json
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                job_id,
+                position,
+                decision.span.start,
+                decision.span.end,
+                decision.span.text,
+                decision.score,
+                decision.chooser.value,
+                json.dumps({kind.value: decision.cells[kind] for kind in SignalKind}),
+            ),
+        )
+    conn.commit()
+
+
+def fetch_decisions(conn: psycopg.Connection, job_id: str) -> tuple[Decision, ...]:
+    rows = conn.execute(
+        """
+        SELECT start_seconds, end_seconds, passage, score, chooser, cells_json
+        FROM decisions
+        WHERE job_id = %s
+        ORDER BY position
+        """,
+        (job_id,),
+    ).fetchall()
+    return tuple(
+        Decision(
+            span=Span(
+                start=row["start_seconds"],
+                end=row["end_seconds"],
+                text=row["passage"],
+            ),
+            cells=_cells(row["cells_json"]),
+            score=row["score"],
+            chooser=Chooser(row["chooser"]),
+        )
+        for row in rows
+    )
+
+
+def _cells(raw: str) -> dict[SignalKind, float]:
+    parsed = _metadata(raw)
+    return {kind: float(parsed.get(kind.value, 0.0)) for kind in SignalKind}

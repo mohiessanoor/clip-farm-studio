@@ -3,3 +3,4 @@ out/
 *.mkv
 __pycache__/
 .pytest_cache/
+.env

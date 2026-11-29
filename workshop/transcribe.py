@@ -12,13 +12,13 @@ _MODEL: WhisperModel | None = None
 def _model() -> WhisperModel:
     global _MODEL
     if _MODEL is None:
-        # Multilingual small, same family as the aligner. small.en has no Japanese tokens.
-        _MODEL = WhisperModel("small", device="cpu", compute_type="int8")
+        # English-only distill of large-v3. Better words than small; no other-language tokens.
+        _MODEL = WhisperModel("distil-large-v3", device="cpu", compute_type="int8")
     return _MODEL
 
 
 def words_from_whisper(wav_path: Path, duration_seconds: float) -> tuple[list[Word], str | None]:
-    segments, info = _model().transcribe(str(wav_path), word_timestamps=True)
+    segments, info = _model().transcribe(str(wav_path), word_timestamps=True, language="en")
     words: list[Word] = []
     for segment in segments:
         parts = segment.words or ()

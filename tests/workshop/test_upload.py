@@ -11,7 +11,7 @@ from workshop.upload import post_youtube
 
 
 def test_the_browser_is_opened_with_async_playwright() -> None:
-    source = Path("workshop/upload.py").read_text(encoding="utf-8")
+    source = Path("workshop/browser.py").read_text(encoding="utf-8")
     assert "async with async_playwright() as " in source
     assert '--no-sandbox' in source
     assert "https://www.youtube.com/upload" in source
@@ -23,7 +23,7 @@ def test_the_browser_is_opened_with_async_playwright() -> None:
     assert display < driver
     assert "env=dict(os.environ)" in source
 
-
+#require session is a browser concern not a rail concern
 def test_the_rail_asks_a_publisher_for_each_platform() -> None:
     from domain.upload import Platform
     from workshop.upload import publisher_for
@@ -126,7 +126,7 @@ def test_youtube_reports_a_missing_token(monkeypatch: pytest.MonkeyPatch, tmp_pa
     monkeypatch.setenv("YOUTUBE_CLIENT_FILE", str(client))
     monkeypatch.setenv("UPLOAD_SESSION_DIR", str(tmp_path))
     (tmp_path / "youtube.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr("workshop.upload._post_browser", browser_opened)
+    monkeypatch.setattr("workshop.browser.post_with_browser", browser_opened)
     clip = Clip(start=0, end=60, text="spoken words", path=tmp_path / "clip_000.mp4")
     with pytest.raises(UploadError, match="YOUTUBE_REFRESH_TOKEN is not set"):
         asyncio.run(post_youtube(clip))

@@ -22,6 +22,10 @@ import httpx
 from google import genai
 from google.genai import types
 
+import envfile
+
+envfile.load_env()
+
 from workshop.prepare import extract_wav_chunks
 
 _PROMPT = (
@@ -49,13 +53,26 @@ class ScriptError(Exception):
 
 @dataclass(frozen=True)
 class Script:
-    """Spoken words only. A model clock does not belong on this value."""
+    """Spoken words only. A model clock does not belong on this value.
+
+    `parts` is one string per listen clip. `text` is those tiles joined, for a human.
+    Align reads `parts`, not the joined string, once that door exists.
+    """
 
     text: str
+    parts: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.text.strip():
             raise ScriptError("script text is empty")
+        tiles = self.parts if self.parts else (self.text,)
+        if any(not part.strip() for part in tiles):
+            raise ScriptError("a listen tile is empty")
+        joined = " ".join(tiles)
+        if self.text != joined:
+            raise ScriptError("script text is not the listen tiles joined")
+        if self.parts != tiles:
+            object.__setattr__(self, "parts", tiles)
 
 
 @dataclass(frozen=True)
@@ -363,7 +380,8 @@ def script_from_clips(clip_paths: list[Path], destination_dir: Path) -> Script:
         text, skipped = _first_transcript(clip_path, ears)
         reasons.extend(f"{clip_path.name}: {item}" for item in skipped)
         parts.append(text)
-    script = Script(text=" ".join(parts))
+    tiles = tuple(parts)
+    script = Script(text=" ".join(tiles), parts=tiles)
     write_script(script, destination_dir)
     if reasons:
         (destination_dir / "fallback.txt").write_text(

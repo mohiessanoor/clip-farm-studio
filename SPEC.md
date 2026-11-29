@@ -8,7 +8,7 @@ One person. One channel per instance. Python only. Heavy clipping stays on the l
 
 ## What it does
 
-A stream goes in. An operator may submit it, or the studio may discover it. A stream is an http/https URL, or a file under the studio media root. The studio cuts that stream into several clips of about a minute and leaves each clip as a file you can play. Signals suggest which moments are worth cutting. Three spines share the stream's clock: the transcript, chat, and vision. They are written into one annotated script. The selector lays the signals in one matrix, a column per signal kind, and scores each moment with a weighted dot product. It keeps at most five. The transcript turns a chosen moment into an exact word span. ffmpeg cuts on that span. Gemini then watches each clip and may nudge the ends so the frame does not crop a subject and the clip does not start or end awkwardly. The nudge still lands on a word boundary.
+A stream goes in. An operator may submit it, or the studio may discover it. A stream is an http/https URL, or a file under the studio media root. The studio cuts that stream into several clips of about a minute and leaves each clip as a file you can play. Signals suggest which moments are worth cutting. Three spines share the stream's clock: the transcript, chat, and vision. They are written into one annotated script. The selector lays the signals in one matrix, a column per signal kind, and scores each moment with a weighted dot product. It keeps at most five. The transcript turns a chosen moment into an exact word span. ffmpeg cuts on that span. A corner webcam may be stacked over gameplay. Quiet is then stripped on the clip file, a hook banner is burned for the opening seconds, and a small punch-in re-encodes the picture. Gemini then watches each clip and may nudge the ends so the frame does not crop a subject and the clip does not start or end awkwardly. The nudge still lands on a word boundary. Those later paints do not rewrite the word clocks.
 
 A job is finished when those files exist. Posting a clip to YouTube, Instagram, or TikTok is a later step on that file, through that platform's approved API. A missing upload does not erase the clip, and a clip that was never cut cannot be posted. The object is not to beat human clipper. It's to be good enough and utilise ai scale.
 
@@ -24,7 +24,7 @@ A job is finished when those files exist. Posting a clip to YouTube, Instagram, 
 | `GET /jobs/{id}/events`                 | —                                                                      | SSE. Progress, then a terminal event.                                                                                                |
 | `POST /jobs/{id}/clips/{clipId}/upload` | `{ "platform": "youtube" \| "instagram" \| "tiktok" }`                 | Starts an upload of that one file. Returns the clip's upload record. Does not cut anything.                                          |
 
-Extra fields on a body are rejected. The API process never calls ffmpeg, ffprobe, Gemini, Qwen, YOLO, the aligner, Playwright, or a platform upload API.
+Extra fields on a body are rejected. The API process never calls ffmpeg, ffprobe, auto-editor, Gemini, Qwen, YOLO, the aligner, Playwright, or a platform upload API.
 
 **Admission.** At most 5 jobs waiting. The media worker runs one job at a time. Whisper and ffmpeg do not overlap. One upload runs at a time, and it does not overlap a cut on the same machine.
 
@@ -57,11 +57,11 @@ A measurement, not a signal. The probe label holds width, height, sample aspect,
 
 ### Script
 
-The words Gemini returned for the whole stream. No clocks. A clock in that reply is discarded.
+The words LLM returned for the whole stream. No clocks. A clock in that reply is discarded.
 
 ### Transcript
 
-Those words with a start and an end from the aligner. A word that ends after the probe duration is illegal. The transcript is the only source of legal word boundaries and of cut times.
+Those words with a start and an end from the aligner. The studio is English: the aligner detects language on the first 30 seconds of the wav, fails the job when that is not `en`, and aligns with `language="en"` on `distil-large-v3`. `workshop/transcribe.py`, off the happy path, uses the same English-only model. A word that ends after the probe duration is illegal. The transcript is the only source of legal word boundaries and of cut times.
 
 Seam duplicates are removed by absolute time, not by matching text. A slice's start on the full wav is `index * (slice length − overlap)`, taken from the slice index. A word's absolute start is that slice start plus its offset inside the slice. A word whose absolute span already lies inside the previous slice is the duplicate and is dropped. The text is only a checksum that the dropped word is the same word. A checksum mismatch does not move the boundary and does not merge by spelling. It fails the align.
 
@@ -73,7 +73,7 @@ Evidence that a moment may be worth clipping. A signal is not a clip, and it is 
 
 **Semantic provider.** A provider that derives meaning-based signals from a transcript. The implementation may use an LLM, a local model, embeddings, rules, a classifier, or another technique. The studio depends on the signal, not on the implementation. A signal may name a passage, a story, a reaction, a claim, a joke, or another moment likely to work as a clip. Each suggestion is text. The provider does not produce cut times. A time in that reply is discarded.
 
-**Vision detections.** YOLO and Qwen3-VL share this signal the way the aligner and Gemini share the transcript. YOLO, through the `ultralytics` library, samples the acquired file at 2 frames per second and owns the timestamp. The PyPI project named `yolo` is an unrelated AWS tool and is not this detector. Sampling does not overlap a cook. Every detection is one event: that timestamp and what the detector saw. Qwen3-VL (`qwen3-vl`), through its batch API, reads those frames and names what the moment means. A time in the Qwen reply is discarded. The event keeps the YOLO timestamp. The event does not name a word, a start, or an end. When no detections were produced, this signal is absent and the job continues. A detection log that cannot be read fails that signal only.
+**Vision detections.** YOLO and Qwen3-VL share this signal the way the aligner and Gemini share the transcript. YOLO, through the `ultralytics` library, samples the acquired file at 2 frames per second and owns the timestamp. The PyPI project named `yolo` is an unrelated AWS tool and is not this detector. Sampling does not overlap a cook. Every detection is one event: that timestamp and what the detector saw. Qwen3-VL (`qwen/qwen3-vl-8b-instruct`), through OpenRouter chat completions, reads those frames and names what the moment means. A time in the Qwen reply is discarded. The event keeps the YOLO timestamp. The event does not name a word, a start, or an end. When no detections were produced, this signal is absent and the job continues. When Qwen cannot name a frame (busy, bad JSON, or a missing `OPENROUTER` key), that hit still keeps the YOLO clock and an empty label. One failed OpenRouter POST does not blank the other frames. A detection log that cannot be read fails that signal only.
 
 **Annotated script.** The master timeline. It lays the transcript, the chat peaks that exist, and the vision events that exist on one clock. It is the selector's input. It is not a clip and not a cut list.
 
@@ -82,20 +82,20 @@ Evidence that a moment may be worth clipping. A signal is not a clip, and it is 
 | Signal | Preferred model | Call |
 | --- | --- | --- |
 | Semantic | `gemini-3.1-flash-lite` | Gemini Batch API |
-| Chat logs | `gemini-2.5-flash-lite` | Gemini Batch API |
-| Vision | YOLO for the timestamp, Qwen3-VL (`qwen3-vl`) for the reading | Qwen batch API. YOLO runs locally |
+| Chat logs | `deepseek-flash` | DeepSeek batch. Fallback `gemini-2.5-flash-lite` on the Gemini Batch API |
+| Vision | YOLO for the timestamp, Qwen3-VL (`qwen/qwen3-vl-8b-instruct`) for the reading | OpenRouter chat completions, one POST per frame. YOLO runs locally |
 
-Each of those calls is a batch. The worker submits the batch and reads the result. The batch does not cut, does not set a weight, and does not run in its own process. A clock in a semantic reply is still discarded. A chat peak is still a time and a strength. A vision event still keeps the YOLO timestamp, and a time in the Qwen reply is discarded. Keys for these calls stay in the environment, not in git. The word script and the framing nudge are not these three calls.
+Semantic and chat use a batch. Vision names each YOLO frame through OpenRouter, one chat completion at a time, then stitches the replies into the same JSONL shape the event parser already reads. A failed line is an empty name, not a failed job. Those calls do not cut, do not set a weight, and do not run in their own process. `OPENROUTER` stays in the environment, not in git. A clock in a semantic reply is still discarded. A chat peak is still a time and a strength. A vision event still keeps the YOLO timestamp, and a time in the Qwen reply is discarded. Keys for these calls stay in the environment, not in git. The word script and the framing nudge are not these three calls.
 
-Gemini is the preferred caller for the word script, the semantic signals, and the chat logs. When Gemini answers that it is busy, that same job goes to DeepSeek. The word script uses DeepSeek speech-to-text, because the input is audio. Semantic passages and chat logs use `deepseek-flash`, because the input is text. A clock in a DeepSeek reply is discarded the same way. Vision stays YOLO and Qwen3-VL. `DEEPSEEK` stays in the environment, not in git.
+Gemini is the preferred caller for the word script and the semantic signals. When Gemini answers that it is busy, that same job goes to DeepSeek. The word script uses DeepSeek speech-to-text, because the input is audio. Semantic passages use `deepseek-flash`, because the input is text. Chat logs prefer `deepseek-flash` first. When DeepSeek answers that it is busy, chat logs go to `gemini-2.5-flash-lite`. A clock in a DeepSeek reply is discarded the same way. Vision stays YOLO and Qwen3-VL. `DEEPSEEK` stays in the environment, not in git.
 
 **Prompt cache.** Every LLM call puts the shared instruction first and the changing material after it: one listen clip, one chat log, one transcript, or the frames for one moment. That prefix is what the provider can cache. Gemini 2.5 can take an explicit cache once the shared prefix reaches 2,048 tokens. Below that, the same order is what implicit caching uses. A shared prefix at or above the model's minimum is created once for the job and referenced by the later calls. DeepSeek text calls and Qwen3-VL use that same prefix order. DeepSeek speech-to-text has no instruction to cache. A cache expires. A miss still runs the request. The cache is not the ledger.
 
 ### Selection
 
-The selector scores moments. It does not special-case chat, semantic, or vision.
+The selector scores legal windows. It does not special-case chat, semantic, or vision. It does not pack those windows. Packing is already done from the transcript (`legal_spans`): 25 to 75 seconds, word boundaries, inside the probe duration.
 
-Candidate moments are the rows of one matrix. Each column is one signal kind, in a fixed order. A cell is that signal's strength at that moment. A signal that does not point at the moment, or is absent, is 0. A chat peak contributes its strength. A semantic passage or a vision event that points at the moment and carries no strength of its own contributes 1.
+Each packed span is a row of one matrix. Each column is one signal kind, in a fixed order. A cell is the strongest overlapping signal of that kind. A signal that does not overlap the span, or is absent, is 0. A chat peak contributes its strength. A semantic passage or a vision event that overlaps and carries no strength of its own contributes 1.
 
 A weight vector, one weight per column, is the selector's policy. The studio sets it. A provider does not set the weight of its own column. The score of a moment is that row's dot product with the weight vector. One multiply scores the clock: the matrix times the weight vector.
 
@@ -117,7 +117,7 @@ The chat provider, the semantic provider, and the vision provider emit evidence.
 
 ### Clip
 
-One artefact of one job. It stores the inclusive word span, `start_seconds`, `end_seconds`, the passage text, and the path of the mp4. `end_seconds > start_seconds`. Both ends sit on word boundaries from the transcript. The file is under `render_{jobId}/clips/`.
+One artefact of one job. It stores the inclusive word span, `start_seconds`, `end_seconds`, the passage text, and the path of the mp4. `end_seconds > start_seconds`. Both ends sit on word boundaries from the transcript. Those clocks are source times. After silence is cut from the file, the playable duration may be shorter than `end_seconds - start_seconds`. The file is under `render_{jobId}/clips/`.
 
 ### Upload
 
@@ -180,17 +180,19 @@ The studio runtime grants capabilities. Providers are not self-authorising. A pr
 
 ## Selection and cut rules
 
-The selector builds candidates from the matrix.
+The selector reads packed legal spans and the signals that exist.
 
-A semantic passage is matched to a contiguous run of transcript words. A heatmap peak, and a vision event, are each matched to the transcript words surrounding that time. A run is widened to neighboring words until its duration is as close to 60 seconds as word boundaries allow. A candidate that a passage, a peak, and a detection all point at is one row, with a strength in each column that pointed at it.
+A legal clip is 25 to 75 seconds inclusive, inside the probe duration, and on word boundaries. Those windows are packed from the transcript before the score. The clip start is the first word's start in that window. The clip end is the last word's end. A window that cannot land in that range is never a row.
 
-After that snap, a legal clip is 25 to 75 seconds inclusive, inside the probe duration, and on word boundaries. The clip start is the first selected word's start. The clip end is the last selected word's end. A run that cannot land in that range is dropped, whatever its score.
+A signal that overlaps a packed window fills that window's cell for its kind. Semantic mapping has already placed passages on transcript words. Chat peaks and vision events keep the clocks those providers own. The selector does not widen a signal into a new span.
 
-Overlapping legal candidates are not both kept. The higher score stays. A tie keeps the earlier start. Rank never keeps two overlapping spans. Ordered by start, each next start is then greater than or equal to the previous end. At most five legal clips are kept, highest score first. Fewer than five is still a completed job when at least one file exists. Zero legal clips is a failed job, not a completed job with nothing in it.
+Overlapping legal windows are not both kept. The higher score stays. A tie keeps the earlier start. Rank never keeps two overlapping spans. At most five legal clips are kept, highest score first. Fewer than five is still a completed job when at least one file exists. Zero legal clips is a failed job, not a completed job with nothing in it. When the job has no signals, the same packed windows are taken in even spacing, at most five.
 
-ffmpeg cuts the source media on those word times. One mp4 per clip. The full-length burned-in caption file is not a clip and is not required for `COMPLETED`.
+ffmpeg cuts the source media on those word times. One mp4 per clip. If a small person box sits in a corner (about 2% to 35% of the frame, sampled once near the start), that crop is the webcam and the leftover rectangle is gameplay: webcam on top, gameplay below, 1080 wide. A miss, a full-frame person, or a detector error is a plain cut. That layout sample is not a vision signal.
 
-Gemini then watches each clip. It may move the start or the end so the frame does not crop a subject and the clip does not begin or end awkwardly. The moved span must stay on word boundaries, inside 25 to 75 seconds, inside the probe duration, and clear of the other clips. ffmpeg recuts that one file. A nudge that fails those rules leaves the original span and the original file.
+On the clip file, not the source, three polish passes run in order. auto-editor cuts pauses, breaths, and silent gaps. ffmpeg `drawtext` burns a bold hook: the first sentence of the highlight script, for the first three seconds of playback. ffmpeg `zoompan` punches in to 1.05 for a short beat every four seconds and re-encodes the picture. Source word clocks are not rewritten. A failed polish pass leaves the file from the previous pass. The full-length burned-in caption file is not a clip and is not required for `COMPLETED`. The hook banner is not kinetic captions.
+
+Gemini then watches each clip. It may move the start or the end so the frame does not crop a subject and the clip does not begin or end awkwardly. The moved span must stay on word boundaries, inside 25 to 75 seconds, inside the probe duration, and clear of the other clips. ffmpeg recuts that one file with the same layout when one exists, then the same three polish passes. A nudge that fails those rules leaves the original span and the original file.
 
 ---
 
@@ -230,13 +232,13 @@ One worker process, in this order, for one job:
 3. **Extract** 16 kHz mono PCM wav. Fail when the probe has no audio.
 4. **Slice** that wav into 10-minute FLAC listen clips. A 5-to-10-second overlap is applied between slices to prevent cutting spoken words in half.
 5. **Script.** Gemini reads each listen clip through the Files API and returns the script, words only. The instruction is the stable prefix and the clip is the part that changes, so Gemini can cache the instruction. The remote file is deleted after each clip. `GEMINI_API_KEY` comes from the environment. When Gemini answers that it is busy, DeepSeek speech-to-text reads the same clip. `DEEPSEEK` comes from the environment. Clocks in either reply are discarded.
-6. **Align.** The aligner stamps clocks on those words against the wav. It drops seam duplicates by the absolute offset rule in the transcript record. The text is the checksum, not the key.
-7. **Signals.** The semantic provider reads the transcript through the Gemini Batch API, preferred model `gemini-3.1-flash-lite`, and emits meaning-based signals, with any clocks discarded. The chat provider reads a YouTube chat replay, a TwitchDownloader export, or a Kick chat replay through the Gemini Batch API, preferred model `gemini-2.5-flash-lite`, and builds a heatmap when one of those logs exists. The vision provider samples the acquired file at 2 frames per second with YOLO, which owns each detection timestamp. Qwen3-VL (`qwen3-vl`), through its batch API, reads those frames and names the moment. A time in that reply is discarded. That sampling does not overlap Whisper or ffmpeg.
+6. **Align.** The aligner stamps clocks on those words against the wav, English only (`distil-large-v3`, `language="en"`). It fails when the first 30 seconds are not detected as `en`. It drops seam duplicates by the absolute offset rule in the transcript record. The text is the checksum, not the key.
+7. **Signals.** The semantic provider reads the transcript through the Gemini Batch API, preferred model `gemini-3.1-flash-lite`, and emits meaning-based signals, with any clocks discarded. The chat provider reads a YouTube chat replay, a TwitchDownloader export, or a Kick chat replay through DeepSeek, preferred model `deepseek-flash`, and builds a heatmap when one of those logs exists. When DeepSeek is busy, that chat read goes to `gemini-2.5-flash-lite` on the Gemini Batch API. The vision provider samples the acquired file at 2 frames per second with YOLO, which owns each detection timestamp. Qwen3-VL (`qwen/qwen3-vl-8b-instruct`), through OpenRouter, reads those frames and names the moment. A time in that reply is discarded. A failed name keeps the YOLO clock. That sampling does not overlap Whisper or ffmpeg.
 8. **Select** at most five legal clips. Score the matrix with the weight vector, then apply the selection and cut rules above. The transcript, not the signal, fixes each word span.
-9. **Cut** one mp4 per legal clip into `render_{jobId}/clips/`.
-10. **Frame.** Gemini reviews each clip and may nudge its ends. A legal nudge is recut. An illegal nudge leaves the file from step 9.
+9. **Cut** one mp4 per legal clip into `render_{jobId}/clips/`. ffmpeg seeks the source on word times and applies the PiP stack when a corner webcam exists. Then auto-editor, the hook banner, and the punch-in run on that file, in that order.
+10. **Frame.** Gemini reviews each clip and may nudge its ends. A legal nudge is recut with the same layout and the same polish order. An illegal nudge leaves the file from step 9.
 
-`workshop/transcribe.py` is not on this path. Landmarks and kinetic captions are not on this path.
+`workshop/transcribe.py` is not on this path. Landmarks and kinetic captions are not on this path. The opening hook banner is a timed `drawtext` stamp, not a kinetic caption track.
 
 The same order runs whether the operator submitted the source or discovery admitted it.
 
@@ -288,7 +290,7 @@ A provider is one responsibility, not a separate API process, and not a decision
 
 Gaming is one instance. Crypto is another. A later channel is another copy of the same program. Each copy has its own credentials, its own env, and its own database. The copies do not share a token.
 
-Heavy clipping stays local. Probe, ffmpeg, the listen clips, the aligner, and the cut run on the machine that has the files and the GPU.
+Heavy clipping stays local. Probe, ffmpeg, auto-editor, the listen clips, the aligner, and the cut run on the machine that has the files and the GPU.
 
 Studio Server is the Docker host on RackNerd. FastAPI, the worker, and config each have their own container:
 
@@ -328,7 +330,7 @@ The approved API is the publisher. The browser is the fallback, and a normal upl
 
 **Result.** `uploaded` stores the public URL when the platform returns one. A YouTube insert set to `public` returns a watch URL. A TikTok inbox upload does not return a public URL. The draft stays in the inbox until the operator posts it. `failed` stores the error and leaves the mp4 where it was. A failed upload can be requested again. A second request while that platform is uploading is rejected.
 
-**Not this adapter.** Multi-account rotation, fingerprint evasion, posting on behalf of anyone but the operator of that instance, a silent fallback from a missing token to the browser, and treating a platform's upload page as the proof that the clip exists.
+**Not this adapter.** Multi-account rotation, fingerprint evasion as a posting product, posting on behalf of anyone but the operator of that instance, a silent fallback from a missing token to the browser, and treating a platform's upload page as the proof that the clip exists. The punch-in on the clip file is paint in the workshop. It is not an upload trick and it does not rotate accounts.
 
 ---
 
@@ -342,6 +344,7 @@ The approved API is the publisher. The browser is the fallback, and a normal upl
 | Vision log missing                                 | That signal is absent. The job continues on the spines that exist.                     |
 | Vision log unreadable                              | That signal fails only. The job continues.                                             |
 | Framing nudge is illegal                           | The clip keeps the span and file from the cut.                                         |
+| auto-editor, the hook banner, or the punch-in fails | The clip file from the previous pass is kept. The job does not fail for polish.      |
 | At least one clip file written                     | `COMPLETED`. Dropped passages are not rows.                                            |
 | Upload credential missing, the API refuses, or the fallback page fails | That upload is `failed`. The job stays `COMPLETED`.                        |
 | Worker crashes while `PROCESSING`                  | A background sweep periodically finds stale `PROCESSING` jobs and marks them `FAILED`. |
@@ -364,7 +367,7 @@ The frontend uses plain HTML and a classless CSS framework. React, Webpack, Node
 
 Paths stay under the media root. A client-supplied path outside it never reaches ffmpeg.
 
-ffmpeg, ffprobe, yt-dlp, and Streamlink are argument lists.
+ffmpeg, ffprobe, auto-editor, yt-dlp, and Streamlink are argument lists.
 
 Script text is untrusted. A semantic provider's passages are untrusted, whichever technique produced them. A chat export is untrusted. A vision detection is untrusted. Aligner times are untrusted until `transcript_from_words`. Cut times come from the transcript after that check. A signal never supplies them. A framing nudge that leaves the word boundaries is discarded.
 
