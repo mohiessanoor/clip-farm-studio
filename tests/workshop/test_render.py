@@ -2,11 +2,13 @@
 
 from pathlib import Path
 
+import pytest
+
 from domain.clip import Clip
-from domain.job import job_new
+from domain.job import JobStatus, job_new
 from domain.signal import Signal, SignalKind
 from domain.source import path_source
-from rail import cook
+from rail import cook, run
 from workshop.render import main, signals_for_cut
 from workshop.transcript import Transcript, Word
 
@@ -27,8 +29,48 @@ def test_render_file_cuts_the_chosen_windows() -> None:
 
 def test_the_worker_writes_signals_after_the_cook() -> None:
     text = Path("rail/__init__.py").read_text(encoding="utf-8")
-    assert "save_signals(conn, job_id, signals)" in text
-    assert "save_decisions(conn, job_id, decisions)" in text
+    cook_block = text.split("def run", 1)[1].split("def upload_run", 1)[0]
+    try_block = cook_block.split("try:", 1)[1].split("except Exception", 1)[0]
+    assert "cook(working)" in try_block
+    assert "fetch_signals" not in cook_block
+    assert "save_signals(conn, job_id, signals)" in try_block
+    assert "save_decisions(conn, job_id, decisions)" in try_block
+    assert "job_complete(working, output)" in try_block
+
+
+def test_run_marks_the_job_failed_when_signals_cannot_be_saved(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    media = tmp_path / "source.mp4"
+    media.write_bytes(b"clip")
+    job = job_new("job-rail-1", path_source(media, tmp_path))
+    saved: list[object] = []
+    clip = Clip(start=0, end=60, text="spoken", path=tmp_path / "clip_000.mp4")
+
+    class _Conn:
+        def __enter__(self) -> "_Conn":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def rollback(self) -> None:
+            return None
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("db down")
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test")
+    monkeypatch.setattr("rail.psycopg.connect", lambda *_args, **_kwargs: _Conn())
+    monkeypatch.setattr("rail.fetch_job", lambda _conn, _job_id: job)
+    monkeypatch.setattr("rail.cook", lambda _working: ((clip,), (), ()))
+    monkeypatch.setattr("rail.save_signals", boom)
+    monkeypatch.setattr("rail.save_job", lambda _conn, row: saved.append(row))
+    monkeypatch.setattr("rail.announce", lambda _row: None)
+    with pytest.raises(RuntimeError, match="db down"):
+        run("job-rail-1")
+    assert saved[-1].status is JobStatus.FAILED
+    assert saved[-1].error == "db down"
 
 
 def _transcript() -> Transcript:

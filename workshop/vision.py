@@ -176,10 +176,10 @@ def _events_from_output(raw: str, count: int) -> dict[str, object]:
             continue
         try:
             row = json.loads(line, strict=False)
-        except json.JSONDecodeError as exc:
-            raise VisionError(f"{VISION_MODEL} failed: did not return JSON") from exc
+        except json.JSONDecodeError:
+            continue
         if not isinstance(row, dict):
-            raise VisionError("vision payload is not events")
+            continue
         custom_id = row.get("custom_id")
         if not isinstance(custom_id, str):
             continue
@@ -198,8 +198,8 @@ def _event_from_row(row: dict[str, object]) -> dict[str, object]:
         return {"text": "", "score": 1.0}
     try:
         parsed = json.loads(content, strict=False)
-    except json.JSONDecodeError as exc:
-        raise VisionError(f"{VISION_MODEL} failed: did not return JSON") from exc
+    except json.JSONDecodeError:
+        return {"text": "", "score": 1.0}
     item = parsed
     if isinstance(parsed, dict) and isinstance(parsed.get("events"), list) and parsed["events"]:
         first = parsed["events"][0]
@@ -208,7 +208,10 @@ def _event_from_row(row: dict[str, object]) -> dict[str, object]:
         return {"text": "", "score": 1.0}
     text = item.get("text")
     label = " ".join(text.split()) if isinstance(text, str) else ""
-    return {"text": label, "score": _score(item.get("score"))}
+    try:
+        return {"text": label, "score": _score(item.get("score"))}
+    except VisionError:
+        return {"text": "", "score": 1.0}
 
 
 def _score(raw: object) -> float:

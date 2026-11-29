@@ -17,7 +17,6 @@ from domain.signal import Signal
 from domain.source import PathSource, UrlSource
 from ledger import (
     fetch_job,
-    fetch_signals,
     fetch_upload,
     save_decisions,
     save_job,
@@ -87,17 +86,18 @@ def run(job_id: str) -> None:
         save_job(conn, working)
         announce(working)
         try:
-            output, decisions, signals = cook(working, fetch_signals(conn, job_id))
+            output, decisions, signals = cook(working)
+            save_signals(conn, job_id, signals)
+            save_decisions(conn, job_id, decisions)
+            finished = job_complete(working, output)
+            save_job(conn, finished)
         except Exception as exc:
+            conn.rollback()
             message = str(exc).strip() or exc.__class__.__name__
             failed = job_fail(working, message)
             save_job(conn, failed)
             announce(failed)
             raise
-        save_signals(conn, job_id, signals)
-        save_decisions(conn, job_id, decisions)
-        finished = job_complete(working, output)
-        save_job(conn, finished)
         announce(finished)
 
 

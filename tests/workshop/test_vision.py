@@ -221,6 +221,36 @@ def test_vision_from_media_names_hits_in_clock_order(
     assert [s.metadata["label"] for s in signals] == ["goal", "save"]
 
 
+def test_a_bad_name_does_not_blank_the_other_frames(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    media = tmp_path / "source.mp4"
+    media.write_bytes(b"clip")
+    monkeypatch.setattr(
+        "workshop.vision.vision_detections",
+        lambda _media, _duration: {
+            "detections": [{"time": 70.0}, {"time": 80.0}],
+        },
+    )
+    monkeypatch.setattr(
+        "workshop.vision._frame_bytes", lambda _media, moment: f"jpeg-{moment}".encode()
+    )
+
+    def fake_batch(_jsonl: str) -> str:
+        return (
+            '{"custom_id": "frame-0", "response": {"body": {"choices": '
+            '[{"message": {"content": "not-json"}}]}}}\n'
+            '{"custom_id": "frame-1", "response": {"body": {"choices": '
+            '[{"message": {"content": "{\\"text\\": \\"save\\"}"}}]}}}'
+        )
+
+    monkeypatch.setattr("workshop.vision._run_qwen_batch", fake_batch)
+    signals = vision_from_media("job-vision-1", media, 12.5)
+    assert [s.start for s in signals] == [70.0, 80.0]
+    assert signals[0].metadata == {}
+    assert signals[1].metadata["label"] == "save"
+
+
 def test_vision_from_media_keeps_clocks_when_qwen_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

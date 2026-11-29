@@ -72,11 +72,6 @@ def signals_for_cut(
     """A job cook asks semantic, chat, and vision after align. A CLI cook keeps extra signals only."""
     if job_id is None:
         return tuple(signal for signal in extra if signal.kind is not SignalKind.SEMANTIC)
-    kept = tuple(
-        signal
-        for signal in extra
-        if signal.kind not in {SignalKind.SEMANTIC, SignalKind.CHAT, SignalKind.VISION}
-    )
     semantic = semantic_from_transcript(job_id, transcript)
     chat: tuple[Signal, ...] = ()
     if chat_log.strip():
@@ -90,7 +85,7 @@ def signals_for_cut(
             vision = vision_from_media(job_id, media, duration_seconds)
         except VisionError:
             vision = ()
-    return kept + semantic + chat + vision
+    return semantic + chat + vision
 
 
 def main(argv: list[str]) -> int:
