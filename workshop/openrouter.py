@@ -12,11 +12,11 @@ envfile.load_env()
 _OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
 
 
-class QwenBatchError(Exception):
-    """The Qwen naming call did not return JSONL."""
+class OpenRouterError(Exception):
+    """The OpenRouter naming call did not return JSONL."""
 
 
-def run_jsonl_batch(jsonl: str, model: str) -> str:
+def run_jsonl_lines(jsonl: str, model: str) -> str:
     """Post each JSONL body to OpenRouter. A failed line is an empty reply, not a raised job."""
     key = _env_key("OPENROUTER")
     headers = {
@@ -31,13 +31,13 @@ def run_jsonl_batch(jsonl: str, model: str) -> str:
         try:
             request = json.loads(line)
         except json.JSONDecodeError as exc:
-            raise QwenBatchError(f"{model} failed: did not return JSON") from exc
+            raise OpenRouterError(f"{model} failed: did not return JSON") from exc
         if not isinstance(request, dict):
-            raise QwenBatchError(f"{model} failed: did not return JSON")
+            raise OpenRouterError(f"{model} failed: did not return JSON")
         custom_id = request.get("custom_id")
         body = request.get("body")
         if not isinstance(custom_id, str) or not isinstance(body, dict):
-            raise QwenBatchError(f"{model} failed: did not return JSON")
+            raise OpenRouterError(f"{model} failed: did not return JSON")
         payload = dict(body)
         payload.setdefault("model", model)
         reply = _reply_from_openrouter(headers, payload)
@@ -72,5 +72,5 @@ def _reply_from_openrouter(
 def _env_key(name: str) -> str:
     value = os.environ.get(name, "").strip()
     if not value:
-        raise QwenBatchError(f"{name} is not set")
+        raise OpenRouterError(f"{name} is not set")
     return value

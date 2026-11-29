@@ -133,6 +133,14 @@ def test_signals_trace_the_selector_score() -> None:
     assert snapshot["score"] == pytest.approx(1.7)
 
 
+def test_signals_that_miss_every_window_keep_even_spacing() -> None:
+    packed = _packed_minute_windows()
+    signals = (_signal(SignalKind.SEMANTIC, 10_000, 10_010, 1.0),)
+    decisions = decisions_for_cut(packed, signals)
+    assert tuple(decision.span for decision in decisions) == spans_to_cut(packed)
+    assert all(decision.chooser is Chooser.EVEN for decision in decisions)
+
+
 def test_an_overlap_loser_is_absent_from_the_trace() -> None:
     spans = (_span(0, 60, "first"), _span(30, 90, "overlap"))
     signals = (_signal(SignalKind.VISION, 70, 80, 1.0),)

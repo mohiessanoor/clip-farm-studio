@@ -23,7 +23,7 @@ from ledger import (
     save_signals,
     save_upload,
 )
-from workshop.select import Decision
+from domain.decision import Decision
 
 QUEUE_NAME = "studio"
 SERIALIZER = "json"

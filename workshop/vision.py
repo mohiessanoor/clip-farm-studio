@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 
 from domain.signal import Signal, SignalKind
-from workshop.qwen_batch import QwenBatchError, run_jsonl_batch
-from workshop.yolo import YoloError, frame_bytes, frame_has_detection
+from workshop.openrouter import OpenRouterError, run_jsonl_lines
+from workshop.yolo import YoloError, detection_frame
 
 VISION_MODEL = "qwen/qwen3-vl-8b-instruct"
 _FRAME_SECONDS = 0.5
@@ -16,8 +16,7 @@ _INSTRUCTION = (
     "Do not include timestamps, clip starts, or clip ends."
 )
 
-_frame_bytes = frame_bytes
-_frame_has_detection = frame_has_detection
+_detection_frame = detection_frame
 
 
 class VisionError(Exception):
@@ -30,17 +29,8 @@ def vision_detections(media: Path, duration_seconds: float) -> dict[str, object]
         raise VisionError(f"not a file: {media}")
     if duration_seconds <= 0:
         raise VisionError("vision duration is not a positive clock")
-    hits: list[dict[str, float]] = []
-    moment = 0.0
-    while moment < duration_seconds:
-        try:
-            hit = _frame_has_detection(media, moment)
-        except YoloError as exc:
-            raise VisionError(str(exc)) from exc
-        if hit:
-            hits.append({"time": moment})
-        moment += _FRAME_SECONDS
-    return {"detections": hits}
+    detections, _frames = _scan(media, duration_seconds)
+    return detections
 
 
 def vision_request(index: int, frame: bytes) -> dict[str, object]:
@@ -76,8 +66,8 @@ def vision_events(frames: tuple[bytes, ...]) -> dict[str, object]:
         return {"events": []}
     jsonl = "\n".join(json.dumps(vision_request(index, frame)) for index, frame in enumerate(frames))
     try:
-        raw = _run_qwen_batch(jsonl)
-    except QwenBatchError as exc:
+        raw = _run_openrouter(jsonl)
+    except OpenRouterError as exc:
         raise VisionError(str(exc)) from exc
     return _events_from_output(raw, len(frames))
 
@@ -88,18 +78,13 @@ def vision_from_media(
     duration_seconds: float,
 ) -> tuple[Signal, ...]:
     """YOLO first. Qwen names the hits. A missing name still keeps the clock."""
-    detections = vision_detections(media, duration_seconds)
+    try:
+        detections, frames = _scan(media, duration_seconds)
+    except YoloError as exc:
+        raise VisionError(str(exc)) from exc
     hits = detections.get("detections") if isinstance(detections, dict) else None
     if not isinstance(hits, list) or not hits:
         return ()
-    try:
-        frames = tuple(
-            _frame_bytes(media, item["time"])
-            for item in hits
-            if isinstance(item, dict) and "time" in item
-        )
-    except YoloError as exc:
-        raise VisionError(str(exc)) from exc
     try:
         events = vision_events(frames)
     except VisionError:
@@ -164,8 +149,28 @@ def _events(payload: object) -> tuple[dict[str, object], ...]:
     return tuple(parsed)
 
 
-def _run_qwen_batch(jsonl: str) -> str:
-    return run_jsonl_batch(jsonl, VISION_MODEL)
+def _scan(media: Path, duration_seconds: float) -> tuple[dict[str, object], tuple[bytes, ...]]:
+    if not media.is_file():
+        raise VisionError(f"not a file: {media}")
+    if duration_seconds <= 0:
+        raise VisionError("vision duration is not a positive clock")
+    hits: list[dict[str, float]] = []
+    frames: list[bytes] = []
+    moment = 0.0
+    while moment < duration_seconds:
+        try:
+            jpeg = _detection_frame(media, moment)
+        except YoloError as exc:
+            raise VisionError(str(exc)) from exc
+        if jpeg:
+            hits.append({"time": moment})
+            frames.append(jpeg)
+        moment += _FRAME_SECONDS
+    return {"detections": hits}, tuple(frames)
+
+
+def _run_openrouter(jsonl: str) -> str:
+    return run_jsonl_lines(jsonl, VISION_MODEL)
 
 
 def _events_from_output(raw: str, count: int) -> dict[str, object]:
@@ -222,4 +227,6 @@ def _score(raw: object) -> float:
     score = float(raw)
     if score < 0:
         raise VisionError("vision score is negative")
+    if score > 1:
+        return 1.0
     return score

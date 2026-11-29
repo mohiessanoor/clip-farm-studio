@@ -104,6 +104,8 @@ def write_script(script: Script, destination_dir: Path) -> Path:
 
 def _env_key(name: str) -> str:
     key = os.environ.get(name, "").strip()
+    if not key and name == "DEEPSEEK":
+        key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     if not key:
         raise ScriptError(f"{name} is not set")
     return key

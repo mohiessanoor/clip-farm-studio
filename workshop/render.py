@@ -16,7 +16,8 @@ from workshop.cut import CutError, cut_clips
 from workshop.prepare import extract_audio, extract_listen_clips
 from workshop.probe import ProbeError, write_probe
 from workshop.script import ScriptError, script_from_clips
-from workshop.select import Decision, decisions_for_cut
+from domain.decision import Decision
+from workshop.select import decisions_for_cut
 from workshop.chat import ChatError, chat_from_log, read_chat_log
 from workshop.semantic import SemanticError, semantic_from_transcript
 from workshop.annotated import annotated_script, write_annotated

@@ -1,19 +1,11 @@
 """Pack transcript words into legal minute-long spans. Nothing is cut here."""
 
-from dataclasses import dataclass
-
+from domain.span import Span
 from workshop.transcript import Word
 
 _TARGET_SECONDS = 60
 _MIN_SECONDS = 25
 _MAX_SECONDS = 75
-
-
-@dataclass(frozen=True)
-class Span:
-    start: float
-    end: float
-    text: str
 
 
 def legal_spans(words: tuple[Word, ...]) -> tuple[Span, ...]:

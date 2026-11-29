@@ -8,8 +8,8 @@ from domain.job import job_new
 from domain.signal import SignalKind
 from domain.source import url_source
 from ledger import ensure_schema, fetch_decisions, insert_job, save_decisions
-from workshop.select import Chooser, Decision
-from workshop.spans import Span
+from domain.decision import Chooser, Decision
+from domain.span import Span
 
 DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",

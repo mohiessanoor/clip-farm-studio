@@ -1,11 +1,11 @@
 """Score legal spans. Providers do not choose a start or an end here."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
-from enum import Enum
 
+from domain.decision import Chooser, Decision
 from domain.signal import Signal, SignalKind
-from workshop.spans import Span, spans_to_cut
+from domain.span import Span
+from workshop.spans import spans_to_cut
 
 #We only want a look up table.So we use Mapping. One weight per column, in SignalKind order. The studio sets this, not a provider. Each instance of the studio may have different weights. ie gaming has higher vision weights than other industries.
 WEIGHTS: Mapping[SignalKind, float] = {
@@ -16,18 +16,7 @@ WEIGHTS: Mapping[SignalKind, float] = {
 
 _CLIP_LIMIT = 5
 
-
-class Chooser(Enum):
-    EVEN = "even"
-    SELECTOR = "selector"
-
 #frozen audit trail because these are historical facts ie immutable.
-@dataclass(frozen=True)
-class Decision:
-    span: Span
-    cells: dict[SignalKind, float]
-    score: float
-    chooser: Chooser
 
 
 def decision_snapshot(decision: Decision) -> dict[str, object]:
@@ -57,7 +46,7 @@ def decisions_for_cut(
     limit: int = _CLIP_LIMIT,
 ) -> tuple[Decision, ...]:
     """The kept windows plus why they were kept."""
-    if not signals:
+    if not signals or all(_score(span, signals, weights) == 0.0 for span in spans):
         return tuple(
             _decision(span, signals, weights, Chooser.EVEN)
             for span in spans_to_cut(spans, limit)

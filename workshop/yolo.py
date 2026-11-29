@@ -19,11 +19,18 @@ def frame_bytes(media: Path, moment: float) -> bytes:
         return frame.read_bytes()
 
 
-def frame_has_detection(media: Path, moment: float) -> bool:
+def detection_frame(media: Path, moment: float) -> bytes | None:
+    """One ffmpeg seek. Bytes when YOLO sees a box, otherwise None."""
     with tempfile.TemporaryDirectory() as raw:
         frame = Path(raw) / "frame.jpg"
         extract_frame(media, moment, frame)
-        return boxes_on(frame)
+        if not boxes_on(frame):
+            return None
+        return frame.read_bytes()
+
+
+def frame_has_detection(media: Path, moment: float) -> bool:
+    return detection_frame(media, moment) is not None
 
 
 def extract_frame(media: Path, moment: float, destination: Path) -> None:

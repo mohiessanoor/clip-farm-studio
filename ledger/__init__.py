@@ -6,12 +6,12 @@ from pathlib import Path
 import psycopg
 
 from domain.clip import Clip
+from domain.decision import Chooser, Decision
 from domain.job import CurrentStep, Job, JobStatus
 from domain.signal import Signal, SignalKind
 from domain.source import PathSource, UrlSource
+from domain.span import Span
 from domain.upload import Platform, Upload, UploadStatus
-from workshop.select import Chooser, Decision
-from workshop.spans import Span
 
 
 def ensure_schema(conn: psycopg.Connection) -> None:

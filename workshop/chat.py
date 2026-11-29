@@ -127,6 +127,8 @@ def _score(raw: object) -> float:
 
 def _env_key(name: str) -> str:
     value = os.environ.get(name, "").strip()
+    if not value and name == "DEEPSEEK":
+        value = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     if not value:
         raise ChatError(f"{name} is not set")
     return value

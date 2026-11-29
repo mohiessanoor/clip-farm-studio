@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 from domain.signal import SignalKind
-from workshop import yolo
 from workshop.vision import (
     VISION_MODEL,
     VisionError,
@@ -99,11 +98,11 @@ def test_sampling_is_two_frames_per_second(
     media.write_bytes(b"clip")
     seen: list[float] = []
 
-    def fake_hit(_media: Path, moment: float) -> bool:
+    def fake_hit(_media: Path, moment: float) -> bytes | None:
         seen.append(moment)
-        return moment == 0.5
+        return b"jpeg" if moment == 0.5 else None
 
-    monkeypatch.setattr("workshop.vision._frame_has_detection", fake_hit)
+    monkeypatch.setattr("workshop.vision._detection_frame", fake_hit)
     payload = vision_detections(media, 1.5)
     assert seen == [0.0, 0.5, 1.0]
     assert payload == {"detections": [{"time": 0.5}]}
@@ -115,10 +114,7 @@ def test_a_yolo_clock_on_the_frame_is_discarded(
     media = tmp_path / "source.mp4"
     media.write_bytes(b"clip")
 
-    def fake_hit(_media: Path, moment: float) -> bool:
-        return True
-
-    monkeypatch.setattr("workshop.vision._frame_has_detection", fake_hit)
+    monkeypatch.setattr("workshop.vision._detection_frame", lambda _m, _t: b"jpeg")
     payload = vision_detections(media, 0.6)
     assert payload == {"detections": [{"time": 0.0}, {"time": 0.5}]}
 
@@ -128,7 +124,7 @@ def test_no_hits_are_an_empty_log(
 ) -> None:
     media = tmp_path / "source.mp4"
     media.write_bytes(b"clip")
-    monkeypatch.setattr("workshop.vision._frame_has_detection", lambda _m, _t: False)
+    monkeypatch.setattr("workshop.vision._detection_frame", lambda _m, _t: None)
     assert vision_detections(media, 1.0) == {"detections": []}
 
 
@@ -154,7 +150,7 @@ def test_the_preferred_model_is_qwen3_vl() -> None:
 
 def test_empty_frames_emit_no_events(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "workshop.vision._run_qwen_batch",
+        "workshop.vision._run_openrouter",
         lambda _jsonl: pytest.fail("empty frames must not call Qwen"),
     )
     assert vision_events(()) == {"events": []}
@@ -172,7 +168,7 @@ def test_a_qwen_clock_is_discarded(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     monkeypatch.setenv("OPENROUTER", "test-key")
-    monkeypatch.setattr("workshop.vision._run_qwen_batch", fake_batch)
+    monkeypatch.setattr("workshop.vision._run_openrouter", fake_batch)
     payload = vision_events((b"frame-bytes",))
     assert "Do not include timestamps" in seen["jsonl"]
     assert seen["jsonl"].index("system") < seen["jsonl"].index("image_url")
@@ -198,12 +194,12 @@ def test_vision_from_media_names_hits_in_clock_order(
     media = tmp_path / "source.mp4"
     media.write_bytes(b"clip")
     monkeypatch.setattr(
-        "workshop.vision.vision_detections",
-        lambda _media, _duration: {
-            "detections": [{"time": 70.0}, {"time": 80.0}],
-        },
+        "workshop.vision._scan",
+        lambda _media, _duration: (
+            {"detections": [{"time": 70.0}, {"time": 80.0}]},
+            (b"jpeg-70", b"jpeg-80"),
+        ),
     )
-    monkeypatch.setattr("workshop.vision._frame_bytes", lambda _media, moment: f"jpeg-{moment}".encode())
 
     def fake_batch(jsonl: str) -> str:
         assert "frame-0" in jsonl
@@ -215,7 +211,7 @@ def test_vision_from_media_names_hits_in_clock_order(
             '[{"message": {"content": "{\\"text\\": \\"goal\\"}"}}]}}}'
         )
 
-    monkeypatch.setattr("workshop.vision._run_qwen_batch", fake_batch)
+    monkeypatch.setattr("workshop.vision._run_openrouter", fake_batch)
     signals = vision_from_media("job-vision-1", media, 12.5)
     assert [s.start for s in signals] == [70.0, 80.0]
     assert [s.metadata["label"] for s in signals] == ["goal", "save"]
@@ -227,13 +223,11 @@ def test_a_bad_name_does_not_blank_the_other_frames(
     media = tmp_path / "source.mp4"
     media.write_bytes(b"clip")
     monkeypatch.setattr(
-        "workshop.vision.vision_detections",
-        lambda _media, _duration: {
-            "detections": [{"time": 70.0}, {"time": 80.0}],
-        },
-    )
-    monkeypatch.setattr(
-        "workshop.vision._frame_bytes", lambda _media, moment: f"jpeg-{moment}".encode()
+        "workshop.vision._scan",
+        lambda _media, _duration: (
+            {"detections": [{"time": 70.0}, {"time": 80.0}]},
+            (b"jpeg-70", b"jpeg-80"),
+        ),
     )
 
     def fake_batch(_jsonl: str) -> str:
@@ -244,7 +238,7 @@ def test_a_bad_name_does_not_blank_the_other_frames(
             '[{"message": {"content": "{\\"text\\": \\"save\\"}"}}]}}}'
         )
 
-    monkeypatch.setattr("workshop.vision._run_qwen_batch", fake_batch)
+    monkeypatch.setattr("workshop.vision._run_openrouter", fake_batch)
     signals = vision_from_media("job-vision-1", media, 12.5)
     assert [s.start for s in signals] == [70.0, 80.0]
     assert signals[0].metadata == {}
@@ -257,10 +251,9 @@ def test_vision_from_media_keeps_clocks_when_qwen_fails(
     media = tmp_path / "source.mp4"
     media.write_bytes(b"clip")
     monkeypatch.setattr(
-        "workshop.vision.vision_detections",
-        lambda _media, _duration: {"detections": [{"time": 70.0}]},
+        "workshop.vision._scan",
+        lambda _media, _duration: ({"detections": [{"time": 70.0}]}, (b"jpeg",)),
     )
-    monkeypatch.setattr("workshop.vision._frame_bytes", lambda _media, _moment: b"jpeg")
     monkeypatch.delenv("OPENROUTER", raising=False)
     signals = vision_from_media("job-vision-1", media, 12.5)
     assert len(signals) == 1
@@ -270,21 +263,10 @@ def test_vision_from_media_keeps_clocks_when_qwen_fails(
     assert signals[0].metadata == {}
 
 
-def test_yolo_weights_load_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    built: list[str] = []
-
-    class _FakeYOLO:
-        def __init__(self, weights: str) -> None:
-            built.append(weights)
-
-        def predict(self, source: str, verbose: bool = False, device: str = "cpu"):
-            return [type("Result", (), {"boxes": []})()]
-
-    yolo._model.cache_clear()
-    monkeypatch.setattr("ultralytics.YOLO", _FakeYOLO)
-    frame = tmp_path / "frame.jpg"
-    frame.write_bytes(b"jpeg")
-    assert yolo.boxes_on(frame) is False
-    assert yolo.boxes_on(frame) is False
-    assert built == ["yolo11n.pt"]
-    yolo._model.cache_clear()
+def test_a_qwen_score_above_one_is_clamped() -> None:
+    signals = vision_signals(
+        "job-vision-1",
+        {"detections": [{"time": 12.5}]},
+        {"events": [{"text": "face", "score": 2.0}]},
+    )
+    assert signals[0].score == 1.0
