@@ -108,7 +108,7 @@ def auto_upload_enabled() -> bool:
     return os.environ.get("AUTO_UPLOAD", "").strip().lower() == "true"
 
 
-def upload_snapshot(upload: Upload) -> dict:
+def upload_snapshot(upload: Upload) -> dict[str, object]:
     return {
         "platform": upload.platform.value,
         "status": upload.status.value,

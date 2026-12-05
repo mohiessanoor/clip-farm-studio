@@ -4,8 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from aigateway import GatewayError, GatewayReply
+from config.credentials import FramingCredentials
 from domain.clip import Clip
-from workshop.framing import (
+from workshop.frame import (
     FRAMING_MODEL,
     framing_instruction,
     frame_clip,
@@ -89,11 +91,37 @@ def test_frame_clip_recuts_a_legal_nudge(tmp_path: Path, monkeypatch: pytest.Mon
         seen["span"] = nudged
         return Clip(start=nudged.start, end=nudged.end, text=nudged.text, path=original.path)
 
-    monkeypatch.setattr("workshop.framing._payload_from_clip", lambda _clip: {"start": 11.0, "end": 49.0})
-    monkeypatch.setattr("workshop.framing._recut", fake_recut)
+    def fake_exchange(
+        route: str,
+        model: str,
+        payload: dict[str, object],
+        creds: object,
+    ) -> GatewayReply:
+        seen["route"] = route
+        seen["model"] = model
+        seen["payload"] = payload
+        seen["creds"] = creds
+        return GatewayReply(status=200, text='{"start": 11.0, "end": 49.0}')
+
+    monkeypatch.setattr("workshop.frame.exchange", fake_exchange)
+    monkeypatch.setattr("workshop.frame._recut", fake_recut)
     media = tmp_path / "source.mp4"
     media.write_bytes(b"source")
-    result = frame_clip(clip, words, media=media, duration_seconds=120.0)
+    creds = FramingCredentials(gemini_api_key="test-key")
+    result = frame_clip(
+        clip,
+        words,
+        media=media,
+        duration_seconds=120.0,
+        creds=creds,
+    )
+    assert seen["route"] == "gemini_generate"
+    assert seen["model"] == "gemini-2.5-flash"
+    assert seen["creds"] is creds
+    payload = seen["payload"]
+    assert isinstance(payload, dict)
+    assert payload["path"] == str(clip.path)
+    assert payload["mime_type"] == "video/mp4"
     assert result.start == 10.0
     assert result.end == 50.0
     assert seen["media"] == media
@@ -101,17 +129,21 @@ def test_frame_clip_recuts_a_legal_nudge(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 def test_a_gemini_failure_leaves_the_clip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from workshop.framing import FramingError
-
     words, span = _minute()
     clip = Clip(start=0.0, end=60.0, text=span.text, path=tmp_path / "clip_000.mp4")
     clip.path.write_bytes(b"clip")
 
-    def boom(_clip: Clip):
-        raise FramingError("GEMINI_API_KEY is not set")
+    def boom(*_args: object, **_kwargs: object) -> GatewayReply:
+        raise GatewayError("missing gemini credential")
 
-    monkeypatch.setattr("workshop.framing._payload_from_clip", boom)
-    result = frame_clip(clip, words, media=tmp_path / "source.mp4", duration_seconds=120.0)
+    monkeypatch.setattr("workshop.frame.exchange", boom)
+    result = frame_clip(
+        clip,
+        words,
+        media=tmp_path / "source.mp4",
+        duration_seconds=120.0,
+        creds=FramingCredentials(gemini_api_key="test-key"),
+    )
     assert result is clip
 
 
@@ -131,16 +163,23 @@ def test_frame_clips_passes_neighbours(tmp_path: Path, monkeypatch: pytest.Monke
         duration_seconds: float,
         others: tuple[Span, ...] = (),
         layout=None,
+        creds=None,
     ) -> Clip:
         seen.append(tuple((other.start, other.end) for other in others))
         if clip.start == 0.0:
             return Clip(start=10.0, end=50.0, text="nudged", path=clip.path)
         return clip
 
-    monkeypatch.setattr("workshop.framing.frame_clip", fake_frame_clip)
+    monkeypatch.setattr("workshop.frame.frame_clip", fake_frame_clip)
     media = tmp_path / "source.mp4"
     media.write_bytes(b"source")
-    result = frame_clips((first, second), words, media=media, duration_seconds=200.0)
+    result = frame_clips(
+        (first, second),
+        words,
+        media=media,
+        duration_seconds=200.0,
+        creds=FramingCredentials(gemini_api_key="test-key"),
+    )
     assert seen == [((70.0, 130.0),), ((10.0, 50.0),)]
     assert result[0].start == 10.0
     assert result[1] is second

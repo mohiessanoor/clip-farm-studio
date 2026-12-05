@@ -3,6 +3,7 @@
 import subprocess
 from pathlib import Path
 
+from config.loader import safe_subprocess_env
 from workshop.probe import (
     ALIGN_SAMPLE_RATE,
     LISTEN_CHUNK_SECONDS,
@@ -16,7 +17,13 @@ from workshop.probe import (
 
 
 def _run_ffmpeg(argv: list[str]) -> None:
-    completed = subprocess.run(argv, check=False, capture_output=True, text=True)
+    completed = subprocess.run(
+        argv,
+        check=False,
+        capture_output=True,
+        text=True,
+        env=safe_subprocess_env(),
+    )
     if completed.returncode != 0:
         detail = completed.stderr.strip() or "ffmpeg failed"
         raise ProbeError(detail)

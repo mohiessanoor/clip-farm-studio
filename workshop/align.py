@@ -2,11 +2,9 @@
 
 import wave
 from pathlib import Path
+from typing import Any
 
-import numpy as np
-import stable_whisper
-
-from workshop.prepare import listen_windows
+from workshop.extract import listen_windows
 from workshop.transcript import Transcript, TranscriptError, Word, transcript_from_words, write_transcript
 
 # English-only distill of large-v3. Same family as transcribe.py.
@@ -19,32 +17,36 @@ class AlignError(Exception):
     """The script could not be aligned to the wav."""
 
 
-_MODEL = None
+_MODEL: Any = None
 
 
-def _model():
+def _model() -> Any:
     global _MODEL
     if _MODEL is None:
+        import stable_whisper
+
         _MODEL = stable_whisper.load_faster_whisper(
             _MODEL_NAME, device="cpu", compute_type="int8"
         )
     return _MODEL
 
 
-def _detection_audio(wav_path: Path) -> np.ndarray:
+def _detection_audio(wav_path: Path) -> Any:
     """First 30 seconds of the 16 kHz mono wav, as float samples."""
+    import numpy as np
+
     with wave.open(str(wav_path), "rb") as handle:
         if handle.getnchannels() != 1 or handle.getsampwidth() != 2 or handle.getframerate() != 16000:
             raise AlignError("aligner expected 16 kHz mono wav")
         frames = handle.readframes(16000 * _DETECT_SECONDS)
     if not frames:
         raise AlignError("aligner wav is empty")
-    return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+    return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / np.float32(32768.0)
 
 
 def _spoken_language(wav_path: Path) -> str:
     language, _probability, _rest = _model().detect_language(_detection_audio(wav_path))
-    if language not in _SPOKEN_LANGUAGES:
+    if not isinstance(language, str) or language not in _SPOKEN_LANGUAGES:
         raise AlignError(f"spoken language is {language}")
     return language
 
@@ -91,6 +93,11 @@ def shift_words(words: tuple[Word, ...] | list[Word], origin: float) -> tuple[Wo
     return tuple(Word(start=word.start + origin, end=word.end + origin, text=word.text) for word in words)
 
 
+def _seam_key(text: str) -> str:
+    """Two tiles hear the same word with different case or punctuation. The letters are the checksum."""
+    return "".join(char for char in text.casefold() if char.isalnum())
+
+
 def drop_seam_duplicates(
     kept: tuple[Word, ...],
     incoming: tuple[Word, ...],
@@ -104,7 +111,9 @@ def drop_seam_duplicates(
     for word in incoming:
         if word.start >= prev_start and word.end <= prev_end:
             overlaps = tuple(item for item in kept if item.start < word.end and word.start < item.end)
-            if not overlaps or not any(item.text == word.text for item in overlaps):
+            if not overlaps or not any(
+                _seam_key(item.text) == _seam_key(word.text) for item in overlaps
+            ):
                 raise AlignError("seam checksum mismatch")
             continue
         extra.append(word)

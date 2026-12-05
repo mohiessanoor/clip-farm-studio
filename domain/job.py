@@ -102,7 +102,7 @@ def job_complete(job: Job, clips: tuple[Clip, ...]) -> Job:
 
 
 #normalization for json serialization. extract enum/class value to string. put it in defined type.
-def job_snapshot(job: Job) -> dict:
+def job_snapshot(job: Job) -> dict[str, object]:
     source = job.source
     if isinstance(source, PathSource):
         source_view = {"sourceType": "path", "path": str(source.path)}
@@ -125,6 +125,16 @@ def job_snapshot(job: Job) -> dict:
         ],
         "error": job.error,
     }
+
+
+ABANDONED_ERROR = "worker stopped before the job finished"
+
+
+def job_abandoned(job: Job) -> Job:
+    """A worker died mid-cook. Only a PROCESSING job can be abandoned."""
+    if job.status is not JobStatus.PROCESSING:
+        raise JobError("only a processing job can be abandoned")
+    return job_fail(job, ABANDONED_ERROR)
 
 
 def job_fail(job: Job, error: str) -> Job:

@@ -4,10 +4,12 @@ import pytest
 
 from domain.clip import Clip
 from domain.job import (
+    ABANDONED_ERROR,
     CurrentStep,
     Job,
     JobError,
     JobStatus,
+    job_abandoned,
     job_at_step,
     job_complete,
     job_fail,
@@ -26,6 +28,18 @@ def test_new_job_is_pending() -> None:
     assert job.current_step is None
     assert job.clips == ()
     assert job.error is None
+
+
+def test_a_processing_job_can_be_abandoned() -> None:
+    abandoned = job_abandoned(job_at_step(_pending(), CurrentStep.ALIGN))
+    assert abandoned.status is JobStatus.FAILED
+    assert abandoned.error == ABANDONED_ERROR
+    assert abandoned.current_step is CurrentStep.ALIGN
+
+
+def test_only_a_processing_job_can_be_abandoned() -> None:
+    with pytest.raises(JobError):
+        job_abandoned(_pending())
 
 
 def test_completed_without_output_is_illegal() -> None:

@@ -1,22 +1,17 @@
-"""Move clip ends after the cut. The selector does not run again."""
+"""Framing provider. Move clip ends after the cut. The selector does not run again."""
 
 import json
 from pathlib import Path
 
-from google.genai import types
-
-import envfile
-
-envfile.load_env()
-
+from aigateway import GatewayError, exchange
+from config.credentials import FramingCredentials
 from domain.clip import Clip
-from workshop.banner import overlay_hook
+from domain.span import Span
+from workshop.polish import overlay_hook
 from workshop.cut import CutError, _run_ffmpeg
-from workshop.punch import punch_clip
-from workshop.gemini_batch import GeminiBatchError, _gemini_client
 from workshop.layout import StackLayout
-from workshop.spans import Span
-from workshop.tighten import tighten_clip
+from workshop.polish import punch_clip
+from workshop.polish import tighten_clip
 from workshop.transcript import Word
 
 FRAMING_MODEL = "gemini-2.5-flash"
@@ -84,11 +79,14 @@ def frame_clip(
     duration_seconds: float,
     others: tuple[Span, ...] = (),
     layout: StackLayout | None = None,
+    creds: FramingCredentials | None = None,
 ) -> Clip:
     """Gemini watches the file. An illegal or missing nudge leaves the original clip."""
+    if creds is None:
+        return clip
     span = Span(start=clip.start, end=clip.end, text=clip.text)
     try:
-        payload = _payload_from_clip(clip)
+        payload = _payload_from_clip(clip, creds)
     except FramingError:
         return clip
     nudged = nudge_from_payload(
@@ -113,6 +111,7 @@ def frame_clips(
     media: Path,
     duration_seconds: float,
     layout: StackLayout | None = None,
+    creds: FramingCredentials | None = None,
 ) -> tuple[Clip, ...]:
     """Watch each cut. Neighbours are the other clips, including earlier nudges."""
     framed: list[Clip] = []
@@ -126,6 +125,7 @@ def frame_clips(
             duration_seconds=duration_seconds,
             others=others,
             layout=layout,
+            creds=creds,
         )
         framed.append(result)
         spans[index] = Span(start=result.start, end=result.end, text=result.text)
@@ -146,41 +146,25 @@ def _clip_clocks(span: Span, payload: object) -> tuple[float, float] | None:
     return (span.start + float(raw_start), span.start + float(raw_end))
 
 
-def _payload_from_clip(clip: Clip) -> object:
+def _payload_from_clip(clip: Clip, creds: FramingCredentials) -> object:
     try:
-        client = _gemini_client()
-    except GeminiBatchError as exc:
-        raise FramingError(str(exc)) from exc
-    uploaded = None
-    try:
-        uploaded = client.files.upload(
-            file=str(clip.path),
-            config=types.UploadFileConfig(mime_type="video/mp4"),
+        reply = exchange(
+            "gemini_generate",
+            FRAMING_MODEL,
+            {
+                "path": str(clip.path),
+                "mime_type": "video/mp4",
+                "system_instruction": _INSTRUCTION,
+                "response_mime_type": "application/json",
+            },
+            creds,
         )
-        response = client.models.generate_content(
-            model=FRAMING_MODEL,
-            contents=[uploaded],
-            config=types.GenerateContentConfig(
-                system_instruction=_INSTRUCTION,
-                response_mime_type="application/json",
-            ),
-        )
-    except FramingError:
-        raise
-    except Exception as exc:
-        detail = str(exc).strip() or exc.__class__.__name__
-        raise FramingError(f"{FRAMING_MODEL} failed: {detail}") from exc
-    finally:
-        if uploaded is not None and getattr(uploaded, "name", None):
-            try:
-                client.files.delete(name=uploaded.name)
-            except Exception:
-                pass
-    raw = (getattr(response, "text", None) or "").strip()
-    if not raw:
+    except GatewayError as exc:
+        raise FramingError(f"{FRAMING_MODEL} failed: {exc}") from exc
+    if not reply.text:
         raise FramingError(f"{FRAMING_MODEL} failed: returned no text")
     try:
-        return json.loads(raw, strict=False)
+        return json.loads(reply.text, strict=False)
     except json.JSONDecodeError as exc:
         raise FramingError(f"{FRAMING_MODEL} failed: did not return JSON") from exc
 

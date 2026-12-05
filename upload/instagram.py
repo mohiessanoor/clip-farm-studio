@@ -1,7 +1,6 @@
 """Publish one clip as an Instagram Reel through the Content Publishing API."""
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -12,7 +11,10 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
+from config.credentials import InstagramCredentials
+from config.loader import safe_subprocess_env
 from domain.clip import Clip
 from domain.upload import UploadError
 
@@ -24,10 +26,14 @@ _TUNNEL_WAIT_SECONDS = 30
 _TUNNEL_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
 
-def publish_reel(clip: Clip) -> str:
+def publish_reel(clip: Clip, creds: InstagramCredentials) -> str:
     """Hand Meta a URL, wait until the reel is finished, and return the permalink."""
-    token = _env("INSTAGRAM_ACCESS_TOKEN")
-    user_id = _env("INSTAGRAM_USER_ID")
+    token = creds.access_token.strip()
+    if not token:
+        raise UploadError("INSTAGRAM_ACCESS_TOKEN is not set")
+    user_id = creds.user_id.strip()
+    if not user_id:
+        raise UploadError("INSTAGRAM_USER_ID is not set")
     if not clip.path.is_file():
         raise UploadError("instagram clip file is missing")
     # rupload processes the reel inside the one upload request and gives up
@@ -37,13 +43,6 @@ def publish_reel(clip: Clip) -> str:
         _wait_until_finished(container, token)
         media_id = _publish(user_id, token, container)
         return _permalink(media_id, token)
-
-
-def _env(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value:
-        raise UploadError(f"{name} is not set")
-    return value
 
 
 def _create_container(user_id: str, token: str, video_url: str, text: str) -> str:
@@ -104,7 +103,7 @@ def _permalink(media_id: str, token: str) -> str:
     return str(permalink)
 
 
-def _graph(url: str, data: bytes | None, token: str) -> dict:
+def _graph(url: str, data: bytes | None, token: str) -> dict[str, Any]:
     headers = {"Authorization": f"Bearer {token}"}
     if data is not None:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
@@ -122,7 +121,11 @@ def _graph(url: str, data: bytes | None, token: str) -> dict:
         raise UploadError(f"instagram publish failed: HTTP {exc.code} {detail}") from None
     except urllib.error.URLError as exc:
         raise UploadError(f"instagram publish failed: {exc.reason}") from None
-    return json.loads(raw) if raw else {}
+    if not raw:
+        return {}
+    parsed = json.loads(raw)
+    return parsed if isinstance(parsed, dict) else {}
+
 
 #create server to turn clip path into a URL.
 #cloudflared is a tool that creates a tunnel to the server.
@@ -144,6 +147,7 @@ class _OfferedClip:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            env=safe_subprocess_env(),
         )
         self.url = f"{self._tunnel_url()}/{urllib.parse.quote(path.name)}"
 
@@ -175,8 +179,9 @@ class _OfferedClip:
     def __enter__(self) -> str:
         return self.url
 
-    def __exit__(self, *_) -> None:
+    def __exit__(self, *_args: object) -> None:
         self.close()
+
 
 #encapsulation, hide implementation details of the server just in case it needs to be changed.
 #the caller should ask for capability rather than implementation, how the capability is achieved.
@@ -210,8 +215,9 @@ def _handler_for(path: Path) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Type", "video/mp4")
             self.send_header("Content-Length", str(path.stat().st_size))
             self.end_headers()
+
         #no console spam. hide infrastructure noise. expose business events like reel published, upload failed.
-        def log_message(self, format: str, *args) -> None:
+        def log_message(self, format: str, *args: object) -> None:
             return
 
     return Handler

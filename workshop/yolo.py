@@ -4,6 +4,9 @@ import subprocess
 import tempfile
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
+
+from config.loader import safe_subprocess_env
 
 _YOLO_WEIGHTS = "yolo11n.pt"
 
@@ -49,6 +52,7 @@ def extract_frame(media: Path, moment: float, destination: Path) -> None:
         check=False,
         capture_output=True,
         text=True,
+        env=safe_subprocess_env(),
     )
     if completed.returncode != 0 or not destination.is_file():
         detail = completed.stderr.strip() or "ffmpeg failed"
@@ -56,10 +60,11 @@ def extract_frame(media: Path, moment: float, destination: Path) -> None:
 
 #one model instance to be reused forever.
 @lru_cache(maxsize=1)
-def _model():
-    from ultralytics import YOLO
+def _model() -> Any:
+    import ultralytics
 
-    return YOLO(_YOLO_WEIGHTS)
+    yolo_cls: Any = getattr(ultralytics, "YOLO")
+    return yolo_cls(_YOLO_WEIGHTS)
 
 
 def boxes_on(frame: Path) -> bool:

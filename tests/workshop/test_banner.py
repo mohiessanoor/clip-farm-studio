@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from workshop.banner import banner_argv, hook_from_script, overlay_hook
+from workshop.polish import banner_argv, hook_from_script, overlay_hook
 
 
 def test_the_hook_is_the_first_sentence_of_the_highlight() -> None:
@@ -28,7 +28,7 @@ def test_a_failed_banner_leaves_the_clip(tmp_path: Path, monkeypatch: pytest.Mon
     clip.write_bytes(b"clip")
     font = tmp_path / "bold.ttf"
     font.write_bytes(b"font")
-    monkeypatch.setattr("workshop.banner.bold_font", lambda: font)
+    monkeypatch.setattr("workshop.polish.bold_font", lambda: font)
 
     def boom(_argv, **_kwargs):
         class _Done:
@@ -37,6 +37,6 @@ def test_a_failed_banner_leaves_the_clip(tmp_path: Path, monkeypatch: pytest.Mon
 
         return _Done()
 
-    monkeypatch.setattr("workshop.banner.subprocess.run", boom)
+    monkeypatch.setattr("workshop.polish.subprocess.run", boom)
     overlay_hook(clip, "He clutched the 1v5.")
     assert clip.read_bytes() == b"clip"

@@ -44,6 +44,8 @@ def url_source(raw: str) -> UrlSource:
     if not text:
         raise SourceError("url is empty")
     parsed = urlparse(text)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if parsed.scheme not in ("http", "https"):
         raise SourceError("url is not http(s)")
+    if not parsed.hostname:
+        raise SourceError("url has no host")
     return UrlSource(url=text)

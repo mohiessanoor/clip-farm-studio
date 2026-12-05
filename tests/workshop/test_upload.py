@@ -1,59 +1,127 @@
 """The worker opens the browser. The till does not."""
 
-import asyncio
 from pathlib import Path
 
 import pytest
 
+from config.credentials import (
+    InstagramCredentials,
+    TikTokCredentials,
+    YouTubeCredentials,
+)
+from config.loader import CredentialError, load_tiktok_credentials
 from domain.clip import Clip
-from domain.upload import UploadError
-from workshop.upload import post_youtube
 
 
-def test_the_browser_is_opened_with_async_playwright() -> None:
-    source = Path("workshop/browser.py").read_text(encoding="utf-8")
-    assert "async with async_playwright() as " in source
-    assert '--no-sandbox' in source
-    assert "https://www.youtube.com/upload" in source
-    assert "headless=False" in source
-    assert "youtube session was rejected" in source
-    assert "Xvfb" in source
-    display = source.index("_ensure_display()")
-    driver = source.index("async with async_playwright() as ")
-    assert display < driver
-    assert "env=dict(os.environ)" in source
+def test_the_browser_opens_with_scrubbed_display_and_rejects_bad_youtube_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import asyncio
+    import sys
+    import types
+
+    from domain.upload import Platform, UploadError
+    from upload.browser import post_with_browser
+
+    (tmp_path / "youtube.json").write_text("{}", encoding="utf-8")
+    clip = Clip(start=0, end=60, text="spoken words", path=tmp_path / "clip_000.mp4")
+    events: list[str] = []
+    launch_kwargs: dict[str, object] = {}
+    navigated: list[str] = []
+
+    class _FakePage:
+        url = "https://accounts.google.com/v3/signin"
+
+        def set_default_timeout(self, _ms: int) -> None:
+            return None
+
+        async def goto(self, url: str, **_kwargs: object) -> None:
+            navigated.append(url)
+
+    class _FakeContext:
+        async def new_page(self) -> _FakePage:
+            return _FakePage()
+
+    class _FakeBrowser:
+        async def new_context(self, **_kwargs: object) -> _FakeContext:
+            return _FakeContext()
+
+        async def close(self) -> None:
+            return None
+
+    class _FakeChromium:
+        async def launch(self, **kwargs: object) -> _FakeBrowser:
+            events.append("launch")
+            launch_kwargs.update(kwargs)
+            return _FakeBrowser()
+
+    class _FakePlaywrightCM:
+        async def __aenter__(self) -> object:
+            return types.SimpleNamespace(chromium=_FakeChromium())
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    fake_async_api = types.ModuleType("playwright.async_api")
+    fake_async_api.async_playwright = lambda: _FakePlaywrightCM()
+    fake_async_api.TimeoutError = TimeoutError
+    fake_pkg = types.ModuleType("playwright")
+    fake_pkg.async_api = fake_async_api
+
+    monkeypatch.setitem(sys.modules, "playwright", fake_pkg)
+    monkeypatch.setitem(sys.modules, "playwright.async_api", fake_async_api)
+    monkeypatch.setenv("GEMINI_API_KEY", "must-not-leak-to-chrome")
+    monkeypatch.setattr(
+        "upload.browser._ensure_display",
+        lambda: events.append("display") or ":99",
+    )
+
+    with pytest.raises(UploadError, match=r"youtube session was rejected \(accounts\.google\.com\)"):
+        asyncio.run(post_with_browser(clip, Platform.YOUTUBE, tmp_path))
+
+    assert events == ["display", "launch"]
+    assert navigated == ["https://www.youtube.com/upload"]
+    assert launch_kwargs["headless"] is False
+    assert "--no-sandbox" in launch_kwargs["args"]
+    env = launch_kwargs["env"]
+    assert isinstance(env, dict)
+    assert env["DISPLAY"] == ":99"
+    assert "GEMINI_API_KEY" not in env
+
 
 #require session is a browser concern not a rail concern
-def test_the_rail_asks_a_publisher_for_each_platform() -> None:
+def test_the_rail_asks_a_publisher_for_each_platform(tmp_path: Path) -> None:
     from domain.upload import Platform
-    from workshop.upload import publisher_for
+    from upload import publisher_for
 
-    names = {platform: publisher_for(platform).__name__ for platform in Platform}
+    creds_by_platform = {
+        Platform.YOUTUBE: YouTubeCredentials(refresh_token="rt", client_file=tmp_path / "c.json"),
+        Platform.INSTAGRAM: InstagramCredentials(access_token="at", user_id="uid"),
+        Platform.TIKTOK: TikTokCredentials(session_dir=tmp_path),
+    }
+    names = {
+        platform: publisher_for(platform, creds_by_platform[platform]).__name__
+        for platform in Platform
+    }
     assert names == {
         Platform.YOUTUBE: "post_youtube",
         Platform.INSTAGRAM: "post_instagram",
         Platform.TIKTOK: "post_tiktok",
     }
-    rail = Path("rail/__init__.py").read_text(encoding="utf-8")
+    rail = Path("rail/worker.py").read_text(encoding="utf-8")
     upload_run = rail[rail.index("def upload_run") :]
-    assert "publisher_for(platform)" in upload_run
+    assert "publisher_for(platform, creds)" in upload_run
     assert "require_session" not in upload_run
 
+
 #consistent rule: missing capability must fail
-
-def test_instagram_reports_a_missing_token(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from workshop.upload import post_instagram
-
-    monkeypatch.delenv("INSTAGRAM_ACCESS_TOKEN", raising=False)
-    monkeypatch.setenv("UPLOAD_SESSION_DIR", str(tmp_path))
-    (tmp_path / "instagram.json").write_text("{}", encoding="utf-8")
-    clip = Clip(start=0, end=60, text="spoken words", path=tmp_path / "clip_000.mp4")
-    with pytest.raises(UploadError, match="INSTAGRAM_ACCESS_TOKEN is not set"):
-        asyncio.run(post_instagram(clip))
+def test_instagram_reports_a_missing_token() -> None:
+    with pytest.raises(ValueError, match="InstagramCredentials requires access_token"):
+        InstagramCredentials(access_token="", user_id="123")
 
 
 def test_a_youtube_insert_is_public() -> None:
-    from workshop.youtube import insert_body
+    from upload.youtube import insert_body
 
     clip = Clip(start=0, end=60, text="spoken words", path=Path("clip_000.mp4"))
     body = insert_body(clip)
@@ -64,7 +132,7 @@ def test_a_youtube_insert_uploads_the_file(monkeypatch: pytest.MonkeyPatch, tmp_
     import json
     import urllib.request
 
-    from workshop.youtube import publish_video
+    from upload.youtube import publish_video
 
     clip_path = tmp_path / "clip_000.mp4"
     clip_path.write_bytes(b"public-clip")
@@ -73,8 +141,6 @@ def test_a_youtube_insert_uploads_the_file(monkeypatch: pytest.MonkeyPatch, tmp_
         json.dumps({"installed": {"client_id": "client-id", "client_secret": "client-secret"}}),
         encoding="utf-8",
     )
-    monkeypatch.setenv("YOUTUBE_REFRESH_TOKEN", "refresh-test")
-    monkeypatch.setenv("YOUTUBE_CLIENT_FILE", str(client))
     seen: list[urllib.request.Request] = []
 
     class _Answer:
@@ -102,9 +168,10 @@ def test_a_youtube_insert_uploads_the_file(monkeypatch: pytest.MonkeyPatch, tmp_
             return _Answer(200, {}, b'{"id":"abc123"}')
         raise AssertionError(request.full_url)
 
-    monkeypatch.setattr("workshop.youtube.urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("upload.youtube.urllib.request.urlopen", fake_urlopen)
     clip = Clip(start=0, end=60, text="spoken words", path=clip_path)
-    assert publish_video(clip) == "https://youtu.be/abc123"
+    creds = YouTubeCredentials(refresh_token="refresh-test", client_file=client)
+    assert publish_video(clip, creds) == "https://youtu.be/abc123"
     refresh, opening, upload = seen
     assert refresh.method == "POST"
     assert b"refresh_token=refresh-test" in (refresh.data or b"")
@@ -116,26 +183,59 @@ def test_a_youtube_insert_uploads_the_file(monkeypatch: pytest.MonkeyPatch, tmp_
     assert upload.get_header("Authorization") == "Bearer access-test"
 
 
-def test_youtube_reports_a_missing_token(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    async def browser_opened(_clip: Clip, _platform: object) -> str | None:
-        raise UploadError("browser opened")
-
-    monkeypatch.delenv("YOUTUBE_REFRESH_TOKEN", raising=False)
+def test_youtube_reports_a_missing_token(tmp_path: Path) -> None:
     client = tmp_path / "youtube-client.json"
     client.write_text("{}", encoding="utf-8")
-    monkeypatch.setenv("YOUTUBE_CLIENT_FILE", str(client))
-    monkeypatch.setenv("UPLOAD_SESSION_DIR", str(tmp_path))
-    (tmp_path / "youtube.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr("workshop.browser.post_with_browser", browser_opened)
-    clip = Clip(start=0, end=60, text="spoken words", path=tmp_path / "clip_000.mp4")
-    with pytest.raises(UploadError, match="YOUTUBE_REFRESH_TOKEN is not set"):
-        asyncio.run(post_youtube(clip))
+    with pytest.raises(ValueError, match="YouTubeCredentials requires refresh_token"):
+        YouTubeCredentials(refresh_token="", client_file=client)
 
 
-def test_a_missing_session_directory_is_reported(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from workshop.upload import post_tiktok
-
+def test_a_missing_session_directory_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("UPLOAD_SESSION_DIR", raising=False)
-    clip = Clip(start=0, end=60, text="spoken words", path=tmp_path / "clip_000.mp4")
-    with pytest.raises(UploadError, match="UPLOAD_SESSION_DIR is not set"):
-        asyncio.run(post_tiktok(clip))
+    with pytest.raises(CredentialError, match="UPLOAD_SESSION_DIR is not set"):
+        load_tiktok_credentials()
+
+
+@pytest.mark.parametrize("bad_clip_id", ["99", "-1", "not-an-int"])
+def test_upload_run_marks_upload_failed_on_invalid_clip_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, bad_clip_id: str
+) -> None:
+    from config.credentials import RailCredentials, WorkerCredentials
+    from domain.job import CurrentStep, job_at_step, job_complete, job_new
+    from domain.source import path_source
+    from domain.upload import Platform, Upload, UploadStatus, request_upload
+    from rail import upload_run
+
+    media = tmp_path / "source.mp4"
+    media.write_bytes(b"clip")
+    clip = Clip(start=0, end=60, text="spoken", path=tmp_path / "clip_000.mp4")
+    job = job_complete(
+        job_at_step(job_new("job-up-1", path_source(media, tmp_path)), CurrentStep.PROBE),
+        (clip,),
+    )
+    upload = request_upload(None, "job-up-1", bad_clip_id, Platform.YOUTUBE)
+    saved: list[Upload] = []
+
+    class _Conn:
+        def __enter__(self) -> "_Conn":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "rail.worker._worker_creds",
+        WorkerCredentials(rail=RailCredentials(database_url="postgresql://test")),
+    )
+    monkeypatch.setattr("rail.worker.psycopg.connect", lambda *_args, **_kwargs: _Conn())
+    monkeypatch.setattr("rail.worker.fetch_job", lambda _conn, _job_id: job)
+    monkeypatch.setattr("rail.worker.fetch_upload", lambda _conn, _j, _c, _p: upload)
+    monkeypatch.setattr("rail.worker.save_upload", lambda _conn, row: saved.append(row))
+
+    with pytest.raises(Exception):
+        upload_run("job-up-1", bad_clip_id, Platform.YOUTUBE.value)
+
+    assert len(saved) == 1
+    assert saved[0].status is UploadStatus.FAILED
+    assert saved[0].error
+

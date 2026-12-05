@@ -116,3 +116,36 @@ def test_a_job_that_left_pending_frees_a_slot(rail) -> None:
     assert admitted.json()["id"]
     assert _counts() == (WAITING_LIMIT, WAITING_LIMIT + 1)
     assert len(queue) == WAITING_LIMIT + 1
+
+
+def test_concurrent_posts_never_exceed_waiting_limit(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    queue = Queue(QUEUE_NAME, connection=Redis.from_url(REDIS_URL), serializer=SERIALIZER)
+    queue.empty()
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute("TRUNCATE jobs CASCADE")
+
+    app = create_app(tmp_path, DATABASE_URL, redis_url=REDIS_URL)
+    with TestClient(app) as client:
+        for number in range(WAITING_LIMIT - 1):
+            res = client.post(
+                "/jobs",
+                json={"sourceType": "url", "url": f"https://example.com/seed-{number}.mp4"},
+            )
+            assert res.status_code == 200
+
+        def post_one(index: int) -> int:
+            resp = TestClient(app).post(
+                "/jobs",
+                json={"sourceType": "url", "url": f"https://example.com/race-{index}.mp4"},
+            )
+            return resp.status_code
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            statuses = list(pool.map(post_one, range(8)))
+
+    queue.empty()
+    assert statuses.count(200) == 1
+    assert statuses.count(429) == 7
+    assert _counts() == (WAITING_LIMIT, WAITING_LIMIT)

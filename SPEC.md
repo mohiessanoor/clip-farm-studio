@@ -14,6 +14,32 @@ A job is finished when those files exist. Posting a clip to YouTube, Instagram, 
 
 ---
 
+## Architecture
+
+Evidence flows forward only. Semantic, chat, and vision read the transcript clock in parallel; they do not cut. The selector is the only decision maker on the clip path. Upload is a later door on a file that already exists.
+
+```mermaid
+flowchart TB
+    Acquire --> Probe
+    Probe --> Transcript
+    Transcript --> Semantic
+    Transcript --> Chat
+    Transcript --> Vision
+    Semantic --> Signals
+    Chat --> Signals
+    Vision --> Signals
+    Signals --> Selector
+    Selector --> Decisions
+    Decisions --> Clips
+    Clips --> Framing
+    Framing --> Sync
+    Sync --> Uploads
+```
+
+**Transcript** is script words plus aligner clocks. **Signals** is the annotated script: three spines on one clock. **Clips** are ffmpeg artefacts after select and cut. **Sync** copies those files to the disk the upload worker may read. **Uploads** do not run inside the cook; `POST /jobs/{id}/clips/{clipId}/upload` starts that step, and only after sync.
+
+---
+
 ## Doors
 
 | Door                                    | Request                                                                | Result                                                                                                                               |
@@ -73,7 +99,11 @@ Evidence that a moment may be worth clipping. A signal is not a clip, and it is 
 
 **Semantic provider.** A provider that derives meaning-based signals from a transcript. The implementation may use an LLM, a local model, embeddings, rules, a classifier, or another technique. The studio depends on the signal, not on the implementation. A signal may name a passage, a story, a reaction, a claim, a joke, or another moment likely to work as a clip. Each suggestion is text. The provider does not produce cut times. A time in that reply is discarded.
 
-**Vision detections.** YOLO and Qwen3-VL share this signal the way the aligner and Gemini share the transcript. YOLO, through the `ultralytics` library, samples the acquired file at 2 frames per second and owns the timestamp. Each sample is one ffmpeg seek. There is no frame cap: a long file yields a long scan and one OpenRouter POST per hit. The PyPI project named `yolo` is an unrelated AWS tool and is not this detector. Sampling does not overlap a cook. Every detection is one event: that timestamp and what the detector saw. Qwen3-VL (`qwen/qwen3-vl-8b-instruct`), through OpenRouter chat completions, reads those frames and names what the moment means. A time in the Qwen reply is discarded. The event keeps the YOLO timestamp. The event does not name a word, a start, or an end. When no detections were produced, this signal is absent and the job continues. When Qwen cannot name a frame (busy, bad JSON, or a missing `OPENROUTER` key), that hit still keeps the YOLO clock and an empty label. One failed OpenRouter POST does not blank the other frames. A detection log that cannot be read fails that signal only.
+**Vision detections.** YOLO and Qwen3-VL share this signal the way the aligner and Gemini share the transcript. YOLO, through the `ultralytics` library, samples the acquired file at 2 frames per second and owns the timestamp. Each sample is one ffmpeg seek. There is no YOLO frame cap: a long file yields a long scan. The PyPI project named `yolo` is an unrelated AWS tool and is not this detector. Sampling does not overlap a cook. Every detection is one event: that timestamp and what the detector saw.
+
+Qwen3-VL (`qwen/qwen3-vl-8b-instruct`) names a **subset** of those hits. OpenRouter is not one POST per YOLO hit. The vision provider owns this gate (domain policy, not `aigateway`; journey **Stage 4.5**): at most **40** Qwen POSTs per job, chosen from the YOLO log, spread across that log, and at least **15 seconds** apart. A hit that is not chosen keeps the YOLO clock and an empty label. A 4-hour file may still produce tens of thousands of YOLO events; it may not produce tens of thousands of billed names.
+
+Qwen reads the chosen frames and names what the moment means. A time in the Qwen reply is discarded. The event keeps the YOLO timestamp. The event does not name a word, a start, or an end. When no detections were produced, this signal is absent and the job continues. When Qwen cannot name a frame (busy, bad JSON, or a missing `OPENROUTER` key), that hit still keeps the YOLO clock and an empty label. One failed OpenRouter POST does not blank the other frames. A detection log that cannot be read fails that signal only.
 
 **Annotated script.** The master timeline. It lays the transcript, the chat peaks that exist, and the vision events that exist on one clock. It is the selector's input. It is not a clip and not a cut list.
 
@@ -83,11 +113,11 @@ Evidence that a moment may be worth clipping. A signal is not a clip, and it is 
 | --- | --- | --- |
 | Semantic | `gemini-3.1-flash-lite` | Gemini Batch API |
 | Chat logs | `deepseek-flash` | DeepSeek batch. Fallback `gemini-2.5-flash-lite` on the Gemini Batch API |
-| Vision | YOLO for the timestamp, Qwen3-VL (`qwen/qwen3-vl-8b-instruct`) for the reading | OpenRouter chat completions, one POST per frame. YOLO runs locally |
+| Vision | YOLO for the timestamp, Qwen3-VL (`qwen/qwen3-vl-8b-instruct`) for the reading | OpenRouter chat completions, at most 40 POSTs per job, ≥ 15 s apart, spread across the YOLO log. YOLO runs locally at 2 FPS with no frame cap |
 
-Semantic and chat use a batch. Vision names each YOLO frame through OpenRouter, one chat completion at a time, then stitches the replies into the same JSONL shape the event parser already reads. A failed line is an empty name, not a failed job. Those calls do not cut, do not set a weight, and do not run in their own process. `OPENROUTER` stays in the environment, not in git. A clock in a semantic reply is still discarded. A chat peak is still a time and a strength. A vision event still keeps the YOLO timestamp, and a time in the Qwen reply is discarded. Keys for these calls stay in the environment, not in git. The word script and the framing nudge are not these three calls.
+Semantic and chat use a batch. Vision names the **gated** YOLO frames through OpenRouter, one chat completion at a time, then stitches the replies into the same JSONL shape the event parser already reads. Ungated hits stay in that JSONL with an empty name. A failed line is an empty name, not a failed job. Those calls do not cut, do not set a weight, and do not run in their own process. A clock in a semantic reply is still discarded. A chat peak is still a time and a strength. A vision event still keeps the YOLO timestamp, and a time in the Qwen reply is discarded. Keys for these calls (`OPENROUTER`, `GEMINI_API_KEY`, `DEEPSEEK` / `DEEPSEEK_API_KEY`) live in that instance's config (never in git), are popped from `os.environ` once at the composition root into narrow credential dataclasses (`SemanticCredentials`, `ChatCredentials`, `VisionCredentials`), and are passed to each provider, which calls `aigateway`. The word script and the framing nudge are not these three calls; they still use the same gateway.
 
-Gemini is the preferred caller for the word script and the semantic signals. When Gemini answers that it is busy, that same job goes to DeepSeek. The word script uses DeepSeek speech-to-text, because the input is audio. Semantic passages use `deepseek-flash`, because the input is text. Chat logs prefer `deepseek-flash` first. When DeepSeek answers that it is busy, chat logs go to `gemini-2.5-flash-lite`. A clock in a DeepSeek reply is discarded the same way. Vision stays YOLO and Qwen3-VL. `DEEPSEEK` stays in the environment, not in git.
+Gemini is the preferred caller for the word script and the semantic signals. When Gemini answers that it is busy, that same job goes to DeepSeek. The word script uses DeepSeek speech-to-text, because the input is audio. Semantic passages use `deepseek-flash`, because the input is text. Chat logs prefer `deepseek-flash` first. When DeepSeek answers that it is busy, chat logs go to `gemini-2.5-flash-lite`. A clock in a DeepSeek reply is discarded the same way. Vision stays YOLO and Qwen3-VL.
 
 **Prompt cache.** Every LLM call puts the shared instruction first and the changing material after it: one listen clip, one chat log, one transcript, or the frames for one moment. That prefix is what the provider can cache. Gemini 2.5 can take an explicit cache once the shared prefix reaches 2,048 tokens. Below that, the same order is what implicit caching uses. A shared prefix at or above the model's minimum is created once for the job and referenced by the later calls. DeepSeek text calls and Qwen3-VL use that same prefix order. DeepSeek speech-to-text has no instruction to cache. A cache expires. A miss still runs the request. The cache is not the ledger.
 
@@ -123,9 +153,13 @@ One artefact of one job. It stores the inclusive word span, `start_seconds`, `en
 
 One attempt to post one clip to one platform. It stores the platform, `not_requested | uploading | uploaded | failed`, an error when failed, and the public URL when the platform shows one. A clip may have one upload record per platform. The job's `COMPLETED` state does not read this record.
 
+### Cost ledger row
+
+One billed call (or one ear) from an eval run or a cook that emitted telemetry. It stores fixture or job id, provider identity, model, billed units, estimated cost, and wall time. It is not a signal, not a decision, and not a clip. Unknown units stay unknown; they are not stored as zero.
+
 ### Stores
 
-Postgres is the book: `source_videos`, `discovery_candidates`, `jobs`, `signals`, `decisions`, `generated_clips`, `uploads`. After a cook, the worker writes the signals and the selector decisions for that job. Redis is the rail and the live SSE shouts. Redis is not the list of clips, signals, or decisions. The worker writes the book. The API inserts `PENDING` and never sets `PROCESSING`.
+Postgres is the book: `source_videos`, `discovery_candidates`, `jobs`, `signals`, `decisions`, `generated_clips`, `uploads`, and the eval **cost ledger**. After a cook, the worker writes the signals and the selector decisions for that job. Redis is the rail and the live SSE shouts. Redis is not the list of clips, signals, decisions, or costs. The worker writes the book. The API inserts `PENDING` and never sets `PROCESSING`. The cost ledger is written by the eval harness and the worker's telemetry, not by the till.
 
 ---
 
@@ -175,6 +209,40 @@ Examples: admit candidate, emit signal, create clip decision, upload clip.
 A provider is not trusted because it has an identity. A provider is trusted only for the capability granted to it.
 
 The studio runtime grants capabilities. Providers are not self-authorising. A provider receives capabilities from the studio for one operation only.
+
+### Scoped credentials (no ambient authority)
+
+Provider modules do not read `os.environ` or call `config.env.load_env()`. There is no single global `AppConfig` or `Settings` object passed through the codebase.
+
+- **Narrow frozen dataclasses (`config/credentials.py`):** Each provider responsibility has its own immutable credential type:
+  - `ScriptCredentials` (`workers_ai_token`, `cloudflare_account_id`, `assemblyai_api_key`, `gemini_api_key`, `deepseek_api_key`)
+  - `SemanticCredentials` (`gemini_api_key`, `deepseek_api_key`)
+  - `ChatCredentials` (`deepseek_api_key`, `gemini_api_key`)
+  - `VisionCredentials` (`openrouter_api_key`)
+  - `FramingCredentials` (`gemini_api_key`)
+  - `YouTubeCredentials` (`refresh_token`, `client_file`)
+  - `InstagramCredentials` (`access_token`, `user_id`)
+  - `TikTokCredentials` (`session_dir`)
+- **No secret leakage in logs:** Every secret field uses `field(repr=False)` so `repr(creds)` never prints keys or tokens into logs or tracebacks.
+- **No empty-object trap:** Multi-key credentials (`ScriptCredentials`, `SemanticCredentials`, `ChatCredentials`) enforce a `__post_init__` check that raises `ValueError` if every key is `None` or blank.
+- **One-shot extraction at the composition root (`config/loader.py`):** `config.env.load_env()` runs only at startup in `workshop/__main__.py` (CLI) or `rail/__main__.py` (worker). The loader extracts each secret with `os.environ.pop(...)` so secrets are removed from the global process environment before any provider or third-party SDK executes, raising `CredentialError` naming the missing variable when a required secret is absent or empty.
+- **Stage 4.5** is two proofs. Do not start this slice in Stage 1. Discovery may already be open; Stage 5 is not done until both are green, in this order. Transport / Sync and the RackNerd layout are **Stage 6**, not this slice.
+
+  1. **Qwen POST gate** (`workshop/vision.py`, vision provider policy). YOLO still samples at 2 frames per second with no frame cap. OpenRouter is not one POST per hit. At most **40** Qwen POSTs per job, chosen from the YOLO log, **spread** across that log, and at least **15 seconds** apart. A hit that is not chosen keeps the YOLO clock and an empty label. Tests fail while every detection still POSTs. `aigateway` does not pick which frames to name.
+
+  2. **`aigateway`.** Workshop modules (script, semantic, chat, vision, framing) do not construct vendor HTTP/SDK clients (`genai.Client`, OpenRouter, DeepSeek, AssemblyAI, Workers AI). They call this package with the route, the model, the payload, and the scoped credential. It is the only importer of those SDKs. It does not read `os.environ`. YOLO stays local. YouTube, Graph, and TikTok stay on their publishers. Ownership is the next two paragraphs.
+
+- **Stage 6** starts after Discovery. The Jinja page stays in this stage and does not start until these two proofs are green, in this order:
+
+  1. **Transport / Sync.** Cook RQ worker stays on the GPU box. After the job is `COMPLETED`, and before an upload job is legal, `rsync` (argument list, `env=safe_subprocess_env()`) copies that job's `render_{jobId}/clips/` to the allowlisted tree on RackNerd. Upload is refused while that copy is missing. Sync does not recut and is not S3, R2, or NFS. The GPU box reaches host Redis and Postgres over **Tailscale** (SSH tunnel only when Tailscale is down). Those daemons bind to the overlay, not to a public `0.0.0.0`.
+
+  2. **RackNerd layout** (4 vCPU / 4 GB). One host systemd Postgres, one host systemd Redis. Gaming is `clipfarm_gaming` and Redis DB 1. Crypto is `clipfarm_crypto` and Redis DB 0. Docker on that box is FastAPI and the upload worker only (discovery/scheduler when those doors exist). Postgres and Redis are not in RackNerd Compose. Stage 3 Compose on the laptop may still run them as service containers. At most one Playwright Chromium on the VPS, and only while that channel's fallback is on. A second Postgres or Redis process is out of scope.
+
+The gateway owns **only** authentication, SDK/client construction, HTTP transport, JSON extraction, and response decoding. Decoding stops at vendor-shaped text, bytes, JSON body, finish reason, and usage fields when the reply has them. It owns nothing else.
+
+Providers still own the prompt, fallback logic, signal mapping, and domain policy: the four-ear chain, busy fallback, discarded clocks, heatmap, the Qwen 40 / 15 s gate, selector weights, and whether a nudge is legal.
+
+**Mental model.** A switchboard. **Analogy.** One front desk with the vendor phone book; the script room still writes the letter. **Pattern:** facade. **When good:** many vendors, one place keys and HTTP live. **When bad:** the file starts choosing models, writing prompts, mapping signals, or scoring clips. **Tradeoff:** one extra hop. You gain a single constructor for billed HTTP. You lose dropping `genai.Client` next to the prompt in `workshop/script.py`.
 
 ---
 
@@ -231,12 +299,12 @@ One worker process, in this order, for one job:
 2. **Probe.** Fail the job when a required fact is missing or the duration exceeds 4 hours.
 3. **Extract** 16 kHz mono PCM wav. Fail when the probe has no audio.
 4. **Slice** that wav into 10-minute FLAC listen clips. A 5-to-10-second overlap is applied between slices to prevent cutting spoken words in half.
-5. **Script.** Gemini reads each listen clip through the Files API and returns the script, words only. The instruction is the stable prefix and the clip is the part that changes, so Gemini can cache the instruction. The remote file is deleted after each clip. `GEMINI_API_KEY` comes from the environment. When Gemini answers that it is busy, DeepSeek speech-to-text reads the same clip. `DEEPSEEK` comes from the environment. Clocks in either reply are discarded.
+5. **Script.** Each listen clip is transcribed through the four-ear fallback chain in `workshop/script.py` (Workers AI, AssemblyAI, Gemini Files API, DeepSeek speech-to-text) using an injected `ScriptCredentials` instance—never ambient `os.environ` lookups. Each ear is a call to `aigateway`, not a client constructed in `script.py`. On Gemini, the instruction is the stable prefix and the clip is the part that changes so Gemini can cache the instruction; the remote file is deleted after each clip. Clocks in any reply are discarded.
 6. **Align.** The aligner stamps clocks on those words against the wav, English only (`distil-large-v3`, `language="en"`). It fails when the first 30 seconds are not detected as `en`. It drops seam duplicates by the absolute offset rule in the transcript record. The text is the checksum, not the key.
-7. **Signals.** The semantic provider reads the transcript through the Gemini Batch API, preferred model `gemini-3.1-flash-lite`, and emits meaning-based signals, with any clocks discarded. The chat provider reads a YouTube chat replay, a TwitchDownloader export, or a Kick chat replay through DeepSeek, preferred model `deepseek-flash`, and builds a heatmap when one of those logs exists. When DeepSeek is busy, that chat read goes to `gemini-2.5-flash-lite` on the Gemini Batch API. The vision provider samples the acquired file at 2 frames per second with YOLO, which owns each detection timestamp. Qwen3-VL (`qwen/qwen3-vl-8b-instruct`), through OpenRouter, reads those frames and names the moment. A time in that reply is discarded. A failed name keeps the YOLO clock. That sampling does not overlap Whisper or ffmpeg.
+7. **Signals.** The semantic provider reads the transcript through the Gemini Batch API, preferred model `gemini-3.1-flash-lite`, and emits meaning-based signals, with any clocks discarded. The chat provider reads a YouTube chat replay, a TwitchDownloader export, or a Kick chat replay through DeepSeek, preferred model `deepseek-flash`, and builds a heatmap when one of those logs exists. When DeepSeek is busy, that chat read goes to `gemini-2.5-flash-lite` on the Gemini Batch API. Those HTTP calls go through `aigateway`. The vision provider samples the acquired file at 2 frames per second with YOLO, which owns each detection timestamp. Qwen3-VL (`qwen/qwen3-vl-8b-instruct`) names at most 40 of those hits, ≥ 15 s apart and spread across the log, through the gateway's OpenRouter route. The other hits keep an empty label. A time in that reply is discarded. A failed name keeps the YOLO clock. That sampling does not overlap Whisper or ffmpeg.
 8. **Select** at most five legal clips. Score the matrix with the weight vector, then apply the selection and cut rules above. The transcript, not the signal, fixes each word span.
 9. **Cut** one mp4 per legal clip into `render_{jobId}/clips/`. ffmpeg seeks the source on word times and applies the PiP stack when a corner webcam exists. Then auto-editor, the hook banner, and the punch-in run on that file, in that order.
-10. **Frame.** Gemini reviews each clip and may nudge its ends. A legal nudge is recut with the same layout and the same polish order. An illegal nudge leaves the file from step 9.
+10. **Frame.** Gemini reviews each clip through `aigateway` and may nudge its ends. A legal nudge is recut with the same layout and the same polish order. An illegal nudge leaves the file from step 9.
 
 `workshop/transcribe.py` is not on this path. Landmarks and kinetic captions are not on this path. The opening hook banner is a timed `drawtext` stamp, not a kinetic caption track.
 
@@ -288,39 +356,55 @@ A provider is one responsibility, not a separate API process, and not a decision
 
 ## Where it runs
 
-Gaming is one instance. Crypto is another. A later channel is another copy of the same program. Each copy has its own credentials, its own env, and its own database. The copies do not share a token.
+Gaming is one instance. Crypto is another. A later channel is another copy of the same program. Each copy has its own credentials, its own env, and its own **named database**. The copies do not share a token. They do not each run a Postgres process.
 
 Heavy clipping stays local. Probe, ffmpeg, auto-editor, the listen clips, the aligner, and the cut run on the machine that has the files and the GPU.
 
-Studio Server is the Docker host on RackNerd. FastAPI, the worker, and config each have their own container:
+RackNerd is 4 vCPU / 4 GB. Isolation is tenancy, not a second warehouse.
+
+**Shared data plane (host systemd, not Compose).** One Postgres. One Redis. They start with the machine, as they already did in `vps-troubles`. Gaming uses database `clipfarm_gaming` and Redis DB 1. Crypto uses `clipfarm_crypto` and Redis DB 0. A later channel is another database and another Redis DB index, not another daemon. Roles do not share passwords. `FLUSHALL` without an ACL that confines a channel is a bug in ops, not a reason to run two Redises.
+
+**App plane (Docker).** FastAPI and the **upload** RQ worker are containers, one pair per channel. Discovery and the scheduler occupy containers when those doors exist. Naming the box does not build the door. Postgres and Redis are **not** in those Compose files on RackNerd. Stage 3 Compose on the laptop may still run Postgres and Redis as service containers; that is a local wipe story, not the VPS.
+
+The **cook** RQ worker is not a RackNerd container.
 
 ```
-Studio Server
-├── FastAPI
-├── Redis
-├── Postgres
-├── RQ Worker
-├── Discovery
-├── Upload Providers
-├── Cron/Scheduler
-└── Config
+GPU box (local)                         RackNerd (4 GB)
+├── Cook RQ worker                      systemd:
+│   probe, ffmpeg, aligner,               Postgres  → clipfarm_gaming | clipfarm_crypto
+│   cut, frame, YOLO                      Redis     → DB 1            | DB 0
+└── render_{jobId}/clips/  --sync-->    Docker (per channel):
+                                          FastAPI
+                                          Upload RQ worker
+                                          Discovery / scheduler when those doors exist
+                                          Config (env, not git)
 ```
 
-Config holds that instance's env and is not in git. Discovery and the scheduler occupy their boxes when those doors exist. Naming the box does not build the door.
+Playwright is not resident. At most one browser on the box, and only when that channel's fallback is on. Two Chromiums plus two Postgresses is how this machine dies.
+
+### Transport / Sync
+
+Two machines, one artefact. The cook writes `render_{jobId}/clips/` on the GPU box. The upload worker reads files only from a known tree on RackNerd. A ticket cannot post a file it cannot open.
+
+**Control plane.** The GPU box reaches the **host** Redis and Postgres over **Tailscale**. Those daemons bind to that overlay, not to a public `0.0.0.0`. An SSH tunnel is the fallback when Tailscale is down, not a second design. The cook worker is an RQ worker on the GPU box, subscribed to that channel's Redis DB. It is not a container on RackNerd.
+
+**Data plane.** After the job is `COMPLETED`, and before an upload job is legal, a **sync door** copies that job's `clips/` tree to the RackNerd path the upload worker allowlists (`rsync` over SSH, argument list, `env=safe_subprocess_env()`). Upload is refused while that copy is missing. The till still does not call Graph. Sync does not recut. Sync is not S3, R2, or NFS.
+
+**Stage 3** posts from the cook disk on one machine. **Stage 4.5** is the Qwen gate and `aigateway`. **Stage 6** is this handoff and the RackNerd layout (host Postgres/Redis, Docker till and upload only), then the Jinja page. An upload worker on RackNerd stays illegal until the copy exists. Do not steal Tailscale, rsync, or a second Postgres container into Stage 1 or Stage 4.5.
 
 ---
 
 ## Upload
 
-Upload is an output adapter. It runs only against a clip whose file is already on disk. The till accepts the request and enqueues it. The worker calls `publisher_for(platform)` and that function posts. The till does not call Graph, the YouTube Data API, TikTok, or Playwright.
+Upload is an output adapter. It runs only against a clip whose file is already on the disk **the upload worker may read**. After Stage 6 that disk is the synced tree on RackNerd, not the GPU box's `render_{jobId}/clips/` unless they are the same machine. The till accepts the request and enqueues it. The worker selects only that platform's scoped credential (`YouTubeCredentials`, `InstagramCredentials`, or `TikTokCredentials`), calls `publisher_for(platform, creds)`, and that function posts. The till does not call Graph, the YouTube Data API, TikTok, or Playwright.
 
 The approved API is the publisher. The browser is the fallback, and a normal upload does not open it. A missing token, a missing user id, or a file the API will not take fails that upload. The failure names the platform. It does not open Chrome. The operator turns the browser on for one platform only by an explicit choice. The avenue, including quotas and file rules, is `compliance/README.md`.
 
-**Publishers.** `youtube`, `instagram`, and `tiktok` are three functions behind the same door and the same upload record. Each takes a clip and returns a public URL when the platform provides one, or raises. Adding a platform is a new function on that map, not a new job type. The rail stores the URL or the error. It does not learn the host.
+**Publishers.** `youtube`, `instagram`, and `tiktok` are three functions behind the same door and the same upload record. Each takes a clip and its own narrow credential dataclass (`YouTubeCredentials`, `InstagramCredentials`, or `TikTokCredentials`), and returns a public URL when the platform provides one, or raises. Adding a platform is a new function on that map, not a new job type. The rail stores the URL or the error. It does not learn the host.
 
-**Instagram** calls the Content Publishing API. The credential is `INSTAGRAM_ACCESS_TOKEN` and `INSTAGRAM_USER_ID`, from that instance's config. The publisher offers the one mp4 at a `video_url` Meta can fetch, polls until the container is `FINISHED`, calls `media_publish`, and returns the permalink. The address closes when the call ends. This door publishes the Reel. It does not read `instagram.json`.
+**Instagram** calls the Content Publishing API. `InstagramCredentials` carries `INSTAGRAM_ACCESS_TOKEN` and `INSTAGRAM_USER_ID`, popped at worker startup from that instance's config. The publisher offers the one mp4 at a `video_url` Meta can fetch (running `cloudflared` with a scrubbed subprocess environment), polls until the container is `FINISHED`, calls `media_publish`, and returns the permalink. The address closes when the call ends. This door publishes the Reel. It does not read `instagram.json`.
 
-**YouTube** calls `videos.insert`. The publisher sets `privacyStatus` to `public`. The video is visible when the insert finishes. The scope is `youtube.upload`.
+**YouTube** calls `videos.insert` using `YouTubeCredentials` (`YOUTUBE_REFRESH_TOKEN`, `YOUTUBE_CLIENT_FILE`). The publisher sets `privacyStatus` to `public`. The video is visible when the insert finishes. The scope is `youtube.upload`.
 
 **TikTok** calls the inbox upload, scope `video.upload`, at `POST /v2/post/publish/inbox/video/init/`. The publisher PUTs the file and stops when the status is `SEND_TO_USER_INBOX`. The call does not send a caption or a privacy level. The operator opens the inbox notification, edits, and presses post. The API does not take that step. This instance does not call Direct Post and does not file the audit TikTok writes for a public Direct Post.
 
@@ -347,7 +431,7 @@ The approved API is the publisher. The browser is the fallback, and a normal upl
 | auto-editor, the hook banner, or the punch-in fails | The clip file from the previous pass is kept. The job does not fail for polish.      |
 | At least one clip file written                     | `COMPLETED`. Dropped passages are not rows.                                            |
 | Upload credential missing, the API refuses, or the fallback page fails | That upload is `failed`. The job stays `COMPLETED`.                        |
-| Worker crashes while `PROCESSING`                  | A background sweep periodically finds stale `PROCESSING` jobs and marks them `FAILED`. |
+| Worker crashes while `PROCESSING`                  | A background sweep in the till (every 60 s) finds `PROCESSING` jobs whose `updated_at` is older than the RQ fuse plus ten minutes, marks them `FAILED` with "worker stopped before the job finished", and shouts the row. A job the worker finishes first keeps the worker's answer. |
 
 Disk cleanup of `render_{jobId}/` is best-effort. It is not a database transaction.
 
@@ -367,16 +451,32 @@ The frontend uses plain HTML and a classless CSS framework. React, Webpack, Node
 
 Paths stay under the media root. A client-supplied path outside it never reaches ffmpeg.
 
-ffmpeg, ffprobe, auto-editor, yt-dlp, and Streamlink are argument lists.
+ffmpeg, ffprobe, auto-editor, yt-dlp, Streamlink, cloudflared, and Xvfb are invoked as argument lists with `env=safe_subprocess_env()` (`config/loader.py`), a minimal allowlist (`PATH`, `HOME`, `TMPDIR`), so child processes never inherit studio secrets.
 
 Script text is untrusted. A semantic provider's passages are untrusted, whichever technique produced them. A chat export is untrusted. A vision detection is untrusted. Aligner times are untrusted until `transcript_from_words`. Cut times come from the transcript after that check. A signal never supplies them. A framing nudge that leaves the word boundaries is discarded.
 
-`GEMINI_API_KEY`, upload tokens, client secrets, and the browser fallback's `storage_state` files live in that instance's config. They are not in git.
+Provider secrets (`WHISPER_LARGE_V3_TURBO`, `CLOUDFLARE_ACCOUNT_ID`, `UNIVERSAL_2`, `GEMINI_API_KEY`, `DEEPSEEK` / `DEEPSEEK_API_KEY`, `OPENROUTER`, upload tokens, client secrets, and the browser fallback's `storage_state` files) live in that instance's config and are not in git. They are loaded once at the composition root via `config.env.load_env()`, popped out of `os.environ` by `config/loader.py` into narrow frozen dataclasses (`config/credentials.py`) whose secret fields set `field(repr=False)`, and passed to the exact provider that needs them. That provider calls `aigateway` for billed vendor HTTP. Provider modules in `workshop/` do not import `config.env`, do not read secrets from `os.environ`, and do not instantiate vendor SDKs. `aigateway` is the only importer of those SDKs.
 
 SQL values are bound parameters. The statement text is not built by joining a path or an id into the string.
 
 ---
 
+## Eval harness
+
+The last door. It does not cut, select, or upload. It runs the workshop against a fixed set of real streams and writes structured telemetry and cost so a change in ears, models, or selector weights is measurable.
+
+**Fixture set.** Five to ten real stream clips the operator already has the right to use. Each fixture is a local media file plus optional chat sidecar, under a path outside git. Duration stays inside the four-hour probe cap. The set is small on purpose: enough to see a regression, not a second studio. GitHub Actions does not hold these files or the provider keys. The harness runs on the machine that already cooks.
+
+**One run.** For each fixture the harness cooks through acquire (or the local path), probe, transcript, signals, select, cut, and frame. It does not call `publisher_for`. A failed cook is a failed fixture with a named error, not a silent skip.
+
+**Telemetry.** One structured record per fixture and per workshop step: wall time, which ear or model answered, whether a fallback ran, clip count, and whether the job completed. The record is JSON the operator can diff. It is not SSE and it is not a substitute for the job ledger.
+
+**Cost ledger.** One row per provider call (or per ear) for that run: provider identity, model, input and output units the vendor bills (tokens, seconds of audio, or requests), estimated cost in that instance's currency, and the fixture id. Postgres holds these rows. Redis does not. A missing vendor usage field is stored as unknown units, not as zero cost. The cost ledger does not change a job's status, a selector score, or a clip file.
+
+**What it is not.** A unit test that stubs HTTP. A live upload. A benchmark that retunes weights inside the same run. Prompt-ops as a product.
+
+---
+
 ## Out of scope
 
-Node, a users table, more than one channel inside one instance, account rotation, a Redis cluster, WebSocket, five services for one GPU, ranked and overlapping clips as two rules at once, a stealth uploader, and React or heavy frontend frameworks.
+Node, a users table, more than one channel inside one instance, account rotation, a Redis cluster, two Postgres processes or two Redis processes on RackNerd, Postgres or Redis in RackNerd Compose, WebSocket, five services for one GPU, ranked and overlapping clips as two rules at once, a stealth uploader, and React or heavy frontend frameworks.

@@ -122,6 +122,12 @@ def test_file_url_is_rejected(client: TestClient) -> None:
     )
 
 
+@pytest.mark.parametrize("url", ["http://:8080/x", "http://user@/x"])
+def test_a_url_without_a_host_is_rejected_and_inserts_no_row(client: TestClient, url: str) -> None:
+    _assert_rejected(client, {"sourceType": "url", "url": url}, "url has no host")
+    assert _job_count() == 0
+
+
 def test_blank_url_is_rejected(client: TestClient) -> None:
     _assert_rejected(client, {"sourceType": "url", "url": "   "}, "url is empty")
 

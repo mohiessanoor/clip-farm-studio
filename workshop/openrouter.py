@@ -1,28 +1,17 @@
-"""Qwen naming through OpenRouter. Vision still hands JSONL; this module posts each line."""
+"""OpenRouter provider. Qwen naming through OpenRouter. Vision still hands JSONL; the gateway posts each line."""
 
 import json
-import os
 
-import httpx
-
-import envfile
-
-envfile.load_env()
-
-_OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
+from aigateway import GatewayError, exchange
+from config.credentials import VisionCredentials
 
 
 class OpenRouterError(Exception):
     """The OpenRouter naming call did not return JSONL."""
 
-
-def run_jsonl_lines(jsonl: str, model: str) -> str:
-    """Post each JSONL body to OpenRouter. A failed line is an empty reply, not a raised job."""
-    key = _env_key("OPENROUTER")
-    headers = {
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-    }
+#jsonl because you can process one line at a time. good for batchapis
+def run_jsonl_lines(jsonl: str, model: str, creds: VisionCredentials) -> str:
+    """Post each JSONL body through the gateway. A failed line is an empty reply."""
     rows: list[str] = []
     for line in jsonl.splitlines():
         line = line.strip()
@@ -40,37 +29,15 @@ def run_jsonl_lines(jsonl: str, model: str) -> str:
             raise OpenRouterError(f"{model} failed: did not return JSON")
         payload = dict(body)
         payload.setdefault("model", model)
-        reply = _reply_from_openrouter(headers, payload)
-        rows.append(
-            json.dumps({"custom_id": custom_id, "response": {"body": reply}})
-        )
+        rows.append(json.dumps({"custom_id": custom_id, "response": {"body": _reply(model, payload, creds)}}))
     return "\n".join(rows)
 
 
-def _reply_from_openrouter(
-    headers: dict[str, str], payload: dict[str, object]
-) -> dict[str, object]:
-    empty = {"choices": [{"message": {"content": ""}}]}
+def _reply(model: str, payload: dict[str, object], creds: VisionCredentials) -> dict[str, object]:
+    """One failed POST stays on this line. The gateway does not decide that."""
+    empty: dict[str, object] = {"choices": [{"message": {"content": ""}}]}
     try:
-        response = httpx.post(
-            _OPENROUTER,
-            headers=headers,
-            json=payload,
-            timeout=120.0,
-        )
-    except httpx.HTTPError:
+        reply = exchange("openrouter", model, payload, creds)
+    except GatewayError:
         return empty
-    if response.status_code != 200:
-        return empty
-    try:
-        reply = response.json()
-    except Exception:
-        return empty
-    return reply if isinstance(reply, dict) else empty
-
-
-def _env_key(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value:
-        raise OpenRouterError(f"{name} is not set")
-    return value
+    return reply.body if isinstance(reply.body, dict) else empty

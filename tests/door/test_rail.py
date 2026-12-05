@@ -70,7 +70,7 @@ def test_valid_post_enqueues_the_job_id(rail) -> None:
     tickets = queue.jobs
     assert len(tickets) == 1
     assert tickets[0].args == [job_id]
-    assert json.loads(tickets[0].data)[0] == "rail.run"
+    assert json.loads(tickets[0].data)[0] == "rail.worker.run"
     assert tickets[0].get_status() is JobStatus.QUEUED
     assert _job_count() == 1
 
@@ -107,3 +107,53 @@ def test_rejected_body_does_not_enqueue_another_ticket(rail) -> None:
     assert len(tickets) == 1
     assert tickets[0].args == [kept]
     assert _job_count() == 1
+
+
+def test_redis_failure_leaves_no_pending_job(rail, monkeypatch: pytest.MonkeyPatch) -> None:
+    from redis.exceptions import RedisError
+
+    client, _queue = rail
+
+    def broken_enqueue(*_args: object, **_kwargs: object) -> object:
+        raise RedisError("redis down")
+
+    monkeypatch.setattr(client.app.state.queue, "enqueue", broken_enqueue)
+    response = client.post("/jobs", json={"sourceType": "url", "url": "https://example.com/a.mp4"})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "rail unreachable"}
+    assert _job_count() == 0
+
+
+def test_redis_failure_leaves_no_uploading_row(
+    rail, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from psycopg.rows import dict_row
+    from redis.exceptions import RedisError
+
+    from domain.clip import Clip
+    from domain.job import CurrentStep, job_at_step, job_complete, job_new
+    from domain.source import url_source
+    from ledger import fetch_upload, insert_job, save_job
+
+    client, _queue = rail
+    clip_path = tmp_path / "clip_000.mp4"
+    clip_path.write_bytes(b"clip")
+    job_id = "jobredisupload1"
+    job = job_new(job_id, url_source("https://example.com/a.mp4"))
+    finished = job_complete(
+        job_at_step(job, CurrentStep.RENDER),
+        (Clip(start=0, end=60, text="spoken words", path=clip_path),),
+    )
+    with psycopg.connect(DATABASE_URL) as conn:
+        insert_job(conn, job)
+        save_job(conn, finished)
+
+    def broken_enqueue(*_args: object, **_kwargs: object) -> object:
+        raise RedisError("redis down")
+
+    monkeypatch.setattr(client.app.state.queue, "enqueue", broken_enqueue)
+    response = client.post(f"/jobs/{job_id}/clips/0/upload", json={"platform": "youtube"})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "rail unreachable"}
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        assert fetch_upload(conn, job_id, "0", "youtube") is None

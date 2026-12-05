@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from workshop.tighten import tighten_argv, tighten_clip
+from workshop.polish import tighten_argv, tighten_clip
 
 
 def test_auto_editor_cuts_quiet_audio() -> None:
@@ -27,6 +27,6 @@ def test_a_failed_tighten_leaves_the_clip(tmp_path: Path, monkeypatch: pytest.Mo
 
         return _Done()
 
-    monkeypatch.setattr("workshop.tighten.subprocess.run", boom)
+    monkeypatch.setattr("workshop.polish.subprocess.run", boom)
     tighten_clip(clip)
     assert clip.read_bytes() == b"clip"

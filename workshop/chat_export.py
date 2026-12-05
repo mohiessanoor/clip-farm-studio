@@ -85,6 +85,8 @@ def _from_youtube(text: str) -> str | None:
         if not isinstance(replay, dict):
             continue
         msec = replay.get("videoOffsetTimeMsec")
+        if msec is None or isinstance(msec, bool) or not isinstance(msec, (int, float, str)):
+            continue
         try:
             offset = float(msec) / 1000.0
         except (TypeError, ValueError):
@@ -116,7 +118,8 @@ def _from_youtube(text: str) -> str | None:
 
 def _json_object(text: str) -> object | None:
     try:
-        return json.loads(text)
+        parsed: object = json.loads(text)
+        return parsed
     except json.JSONDecodeError:
         return None
 

@@ -2,8 +2,9 @@
 
 import pytest
 
+from config.credentials import SemanticCredentials
 from domain.signal import SignalKind
-from workshop.gemini_batch import GeminiBatchError
+from aigateway import GatewayError, GatewayReply
 from workshop.semantic import (
     SEMANTIC_FALLBACK_MODEL,
     SEMANTIC_MODEL,
@@ -104,109 +105,95 @@ def test_the_preferred_model_is_gemini_flash_lite() -> None:
 def test_a_missing_gemini_key_falls_through_to_deepseek(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("DEEPSEEK", raising=False)
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
-    with pytest.raises(SemanticError, match="DEEPSEEK is not set"):
-        semantic_from_transcript("job-semantic-1", _transcript(("hello", 0.0, 0.4)))
+    calls: list[tuple[str, str, dict[str, object], object]] = []
+
+    def fake_exchange(
+        route: str,
+        model: str,
+        payload: dict[str, object],
+        creds: object,
+    ) -> GatewayReply:
+        calls.append((route, model, payload, creds))
+        return GatewayReply(status=200, text='{"passages": [{"text": "hello"}]}')
+
+    monkeypatch.setattr("workshop.semantic.exchange", fake_exchange)
+    creds = SemanticCredentials(deepseek_api_key="deepseek-only")
+    signals = semantic_from_transcript(
+        "job-semantic-1",
+        _transcript(("hello", 0.0, 0.4)),
+        creds,
+    )
+    assert [(route, model) for route, model, _, _ in calls] == [
+        ("deepseek_chat", "deepseek-flash"),
+    ]
+    assert calls[0][3] is creds
+    assert len(signals) == 1
+    assert signals[0].start == 0.0
 
 
 def test_a_batch_reply_becomes_signals(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, object] = {}
+    calls: list[tuple[str, str, dict[str, object], object]] = []
     transcript = _transcript(("hello", 0.0, 0.4), ("world", 0.4, 0.9))
 
-    class _State:
-        name = "JOB_STATE_SUCCEEDED"
+    def fake_exchange(
+        route: str,
+        model: str,
+        payload: dict[str, object],
+        creds: object,
+    ) -> GatewayReply:
+        calls.append((route, model, payload, creds))
+        return GatewayReply(
+            status=200,
+            text='{"passages": [{"text": "hello world", "start": 99}]}',
+        )
 
-    class _Job:
-        name = "batches/1"
-        state = _State()
-        dest = type(
-            "Dest",
-            (),
-            {
-                "inlined_responses": [
-                    type(
-                        "Inline",
-                        (),
-                        {
-                            "response": type(
-                                "Reply",
-                                (),
-                                {
-                                    "text": '{"passages": [{"text": "hello world", "start": 99}]}'
-                                },
-                            )(),
-                            "error": None,
-                        },
-                    )()
-                ]
-            },
-        )()
-
-    class _Batches:
-        def create(self, model: str, src: object, config: object = None) -> _Job:
-            seen["model"] = model
-            seen["src"] = src
-            return _Job()
-
-        def get(self, name: str) -> _Job:
-            return _Job()
-
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setattr(
-        "workshop.gemini_batch._gemini_client",
-        lambda: type("Client", (), {"batches": _Batches()})(),
-    )
-    signals = semantic_from_transcript("job-semantic-1", transcript)
-    assert seen["model"] == "gemini-3.1-flash-lite"
-    assert seen["src"][0]["contents"][0]["parts"][0]["text"] == "hello world"
+    monkeypatch.setattr("workshop.semantic.exchange", fake_exchange)
+    creds = SemanticCredentials(gemini_api_key="test-key")
+    signals = semantic_from_transcript("job-semantic-1", transcript, creds)
+    assert [(route, model) for route, model, _, _ in calls] == [
+        ("gemini_batch", "gemini-3.1-flash-lite"),
+    ]
+    assert calls[0][2]["contents"][0]["parts"][0]["text"] == "hello world"  # type: ignore[index]
+    assert calls[0][3] is creds
     assert len(signals) == 1
     assert signals[0].start == 0.0
     assert signals[0].end == 0.9
 
 
 def test_a_busy_gemini_call_uses_deepseek(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, object] = {}
+    calls: list[tuple[str, str, dict[str, object], object]] = []
     transcript = _transcript(("hello", 0.0, 0.4), ("world", 0.4, 0.9))
 
-    def busy_batch(_model: str, _request: dict[str, object]) -> object:
-        raise GeminiBatchError("gemini-3.1-flash-lite failed: 429 RESOURCE_EXHAUSTED")
+    def fake_exchange(
+        route: str,
+        model: str,
+        payload: dict[str, object],
+        creds: object,
+    ) -> GatewayReply:
+        calls.append((route, model, payload, creds))
+        if route == "gemini_batch":
+            raise GatewayError("gemini-3.1-flash-lite failed: 429 RESOURCE_EXHAUSTED", status=429)
+        assert route == "deepseek_chat"
+        return GatewayReply(
+            status=200,
+            text='{"passages": [{"text": "hello world", "start": 12}]}',
+        )
 
-    def fake_post(url: str, **kwargs: object):
-        seen["url"] = url
-        seen["json"] = kwargs["json"]
-        seen["headers"] = kwargs["headers"]
-
-        class _Response:
-            status_code = 200
-
-            def json(self) -> dict:
-                return {
-                    "choices": [
-                        {
-                            "message": {
-                                "content": '{"passages": [{"text": "hello world", "start": 12}]}'
-                            }
-                        }
-                    ]
-                }
-
-        return _Response()
-
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setenv("DEEPSEEK", "deepseek-test")
-    monkeypatch.setattr("workshop.semantic.json_from_batch", busy_batch)
-    monkeypatch.setattr("workshop.semantic.httpx.post", fake_post)
-    signals = semantic_from_transcript("job-semantic-1", transcript)
-    assert seen["url"] == "https://api.deepseek.com/v1/chat/completions"
-    body = seen["json"]
+    monkeypatch.setattr("workshop.semantic.exchange", fake_exchange)
+    creds = SemanticCredentials(gemini_api_key="test-key", deepseek_api_key="deepseek-test")
+    signals = semantic_from_transcript("job-semantic-1", transcript, creds)
+    assert [(route, model) for route, model, _, _ in calls] == [
+        ("gemini_batch", "gemini-3.1-flash-lite"),
+        ("deepseek_chat", "deepseek-flash"),
+    ]
+    body = calls[1][2]
     assert body["model"] == "deepseek-flash"
-    assert body["messages"][0]["role"] == "system"
-    assert "timestamps" in body["messages"][0]["content"].lower()
-    assert body["messages"][1]["content"] == "hello world"
-    assert seen["headers"]["Authorization"] == "Bearer deepseek-test"
+    messages = body["messages"]
+    assert isinstance(messages, list)
+    assert messages[0]["role"] == "system"
+    assert "timestamps" in messages[0]["content"].lower()
+    assert messages[1]["content"] == "hello world"
+    assert calls[1][3] is creds
     assert len(signals) == 1
     assert signals[0].start == 0.0
     assert signals[0].end == 0.9
-

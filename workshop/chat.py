@@ -1,24 +1,17 @@
-"""Crowd energy on the timeline. The provider does not cut."""
+"""Chat provider. Crowd energy on the timeline. The provider does not cut."""
 
 import json
-import os
 from pathlib import Path
 
-import httpx
-
-import envfile
-
-envfile.load_env()
-
+from aigateway import GatewayError, exchange
+from config.credentials import ChatCredentials
 from domain.signal import Signal, SignalKind
 from workshop.chat_export import normalize_chat_export
-from workshop.gemini_batch import GeminiBatchError, json_from_batch
 
 #deepseek because theres less censorship and trained on more appropriate data.
 
 CHAT_MODEL = "deepseek-flash"
 CHAT_FALLBACK_MODEL = "gemini-2.5-flash-lite"
-_DEEPSEEK_CHAT = "https://api.deepseek.com/v1/chat/completions"
 _PEAK_SECONDS = 1.0
 _INSTRUCTION = (
     "Find peaks of chat activity that would mark a clip-worthy moment. "
@@ -80,20 +73,32 @@ def chat_request(log: str) -> dict[str, object]:
     }
 
 
-def chat_from_log(job_id: str, log: str) -> tuple[Signal, ...]:
+def chat_from_log(
+    job_id: str,
+    log: str,
+    creds: ChatCredentials,
+) -> tuple[Signal, ...]:
     """DeepSeek first. Gemini batch when DeepSeek is missing or busy."""
     text = log.strip()
     if not text:
         return ()
     try:
-        payload = _payload_from_deepseek(text)
+        payload = _payload_from_deepseek(text, creds)
     except ChatError as exc:
         if not _deepseek_busy(exc):
             raise
         try:
-            payload = json_from_batch(CHAT_FALLBACK_MODEL, _gemini_request(text))
-        except GeminiBatchError as exc:
-            raise ChatError(str(exc)) from exc
+            reply = exchange(
+                "gemini_batch",
+                CHAT_FALLBACK_MODEL,
+                _gemini_request(text),
+                creds,
+            )
+            payload = json.loads(reply.text, strict=False)
+        except GatewayError as batch_exc:
+            raise ChatError(str(batch_exc)) from batch_exc
+        except json.JSONDecodeError as batch_exc:
+            raise ChatError(f"{CHAT_FALLBACK_MODEL} failed: did not return JSON") from batch_exc
     return chat_signals(job_id, payload)
 
 
@@ -125,15 +130,6 @@ def _score(raw: object) -> float:
     return score
 
 
-def _env_key(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value and name == "DEEPSEEK":
-        value = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    if not value:
-        raise ChatError(f"{name} is not set")
-    return value
-
-
 def _deepseek_busy(exc: ChatError) -> bool:
     detail = str(exc).lower()
     return any(
@@ -150,32 +146,18 @@ def _deepseek_busy(exc: ChatError) -> bool:
     )
 
 
-def _payload_from_deepseek(log: str) -> object:
-    key = _env_key("DEEPSEEK")
-    request = chat_request(log)
+def _payload_from_deepseek(log: str, creds: ChatCredentials) -> object:
+    key = (creds.deepseek_api_key or "").strip()
+    if not key:
+        raise ChatError("DEEPSEEK is not set")
     try:
-        response = httpx.post(
-            _DEEPSEEK_CHAT,
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-            json=request,
-            timeout=120.0,
-        )
-    except httpx.HTTPError as exc:
-        detail = str(exc).strip() or exc.__class__.__name__
-        raise ChatError(f"{CHAT_MODEL} failed: {detail}") from exc
-    if response.status_code != 200:
-        raise ChatError(f"{CHAT_MODEL} failed: request failed: {response.status_code}")
-    try:
-        body = response.json()
-    except Exception as exc:
-        raise ChatError(f"{CHAT_MODEL} failed: did not return JSON") from exc
-    choices = body.get("choices") if isinstance(body, dict) else None
-    message = choices[0].get("message") if isinstance(choices, list) and choices else None
-    raw = message.get("content") if isinstance(message, dict) else None
-    if not isinstance(raw, str) or not raw.strip():
+        reply = exchange("deepseek_chat", CHAT_MODEL, chat_request(log), creds)
+    except GatewayError as exc:
+        raise ChatError(f"{CHAT_MODEL} failed: {exc}") from exc
+    if not reply.text.strip():
         raise ChatError(f"{CHAT_MODEL} failed: returned no text")
     try:
-        return json.loads(raw, strict=False)
+        return json.loads(reply.text, strict=False)
     except json.JSONDecodeError as exc:
         raise ChatError(f"{CHAT_MODEL} failed: did not return JSON") from exc
 

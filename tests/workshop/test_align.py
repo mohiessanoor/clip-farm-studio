@@ -22,6 +22,13 @@ def test_a_word_inside_the_previous_slice_is_dropped() -> None:
     assert kept_out == kept
 
 
+def test_a_seam_word_that_differs_only_in_case_or_punctuation_is_the_same_word() -> None:
+    kept = (Word(590.0, 590.4, "Hello,"),)
+    incoming = (Word(590.0, 590.4, "hello"), Word(600.0, 600.5, "world"))
+    _kept_out, extra = drop_seam_duplicates(kept, incoming, previous_slice=(0.0, 600.0))
+    assert extra == (Word(600.0, 600.5, "world"),)
+
+
 def test_a_seam_checksum_mismatch_fails() -> None:
     kept = (Word(590.0, 590.4, "hello"),)
     incoming = (Word(590.0, 590.4, "goodbye"),)

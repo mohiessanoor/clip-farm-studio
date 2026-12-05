@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from workshop.punch import punch_argv, punch_clip, zoompan_filter
+from workshop.polish import punch_argv, punch_clip, zoompan_filter
 
 
 def test_zoompan_punches_in_every_four_seconds() -> None:
@@ -29,7 +29,7 @@ def test_a_failed_punch_leaves_the_clip(tmp_path: Path, monkeypatch: pytest.Monk
             num = 30
             den = 1
 
-    monkeypatch.setattr("workshop.punch._probe_clip", lambda _path: _Probe())
+    monkeypatch.setattr("workshop.polish._probe_clip", lambda _path: _Probe())
 
     def boom(_argv, **_kwargs):
         class _Done:
@@ -38,6 +38,6 @@ def test_a_failed_punch_leaves_the_clip(tmp_path: Path, monkeypatch: pytest.Monk
 
         return _Done()
 
-    monkeypatch.setattr("workshop.punch.subprocess.run", boom)
+    monkeypatch.setattr("workshop.polish.subprocess.run", boom)
     punch_clip(clip)
     assert clip.read_bytes() == b"clip"

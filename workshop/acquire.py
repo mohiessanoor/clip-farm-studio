@@ -4,6 +4,8 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlparse
 
+from config.loader import safe_subprocess_env
+
 
 class AcquireError(Exception):
     """The URL did not become a local media file."""
@@ -60,12 +62,16 @@ def _ytdlp_command(url: str, destination_dir: Path) -> list[str]:
 
 
 def _run(command: list[str], fallback: str) -> None:
-    completed = subprocess.run(
-        command,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        completed = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+            env=safe_subprocess_env(),
+        )
+    except FileNotFoundError as exc:
+        raise AcquireError(f"{command[0]} is not installed") from exc
     if completed.returncode != 0:
         detail = completed.stderr.strip().splitlines()
         raise AcquireError(detail[-1] if detail else fallback)

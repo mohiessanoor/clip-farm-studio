@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from config.credentials import ScriptCredentials
 from workshop.script import (
     Script,
     ScriptError,
@@ -21,15 +22,10 @@ from workshop.script import (
     _workers_audio_body,
     script_from_payload,
 )
-from types import SimpleNamespace
-
-
-def _response(reason: str) -> SimpleNamespace:
-    return SimpleNamespace(candidates=[SimpleNamespace(finish_reason=reason)])
 
 
 def test_the_ears_are_in_order() -> None:
-    assert tuple(ear.name for ear in _ears()) == (
+    assert tuple(ear.name for ear in _ears(ScriptCredentials(gemini_api_key="test"))) == (
         "workers-ai whisper-large-v3-turbo",
         "assemblyai universal-2",
         "gemini-2.5-flash",
@@ -48,16 +44,16 @@ def test_a_failure_names_the_ear_that_failed() -> None:
 
 
 def test_a_token_limit_is_a_cut_off_reply() -> None:
-    assert _reply_failure(_response("MAX_TOKENS"), '{"text": "words"}') == "reply was cut off"
+    assert _reply_failure("MAX_TOKENS", '{"text": "words"}') == "reply was cut off"
 
 
 def test_an_unfinished_string_is_not_json() -> None:
     body = '{\n  "text": "words'
-    assert _reply_failure(_response("STOP"), body) == "did not return JSON"
+    assert _reply_failure("STOP", body) == "did not return JSON"
 
 
 def test_a_raw_newline_inside_a_finished_string_can_be_read() -> None:
-    assert _reply_failure(_response("STOP"), '{"text": "one\ntwo"}') is None
+    assert _reply_failure("STOP", '{"text": "one\ntwo"}') is None
 
 
 def test_workers_ai_sends_the_file_as_base64_audio(tmp_path: Path) -> None:
@@ -83,20 +79,18 @@ def test_a_workers_ai_clock_does_not_enter_the_text() -> None:
     assert text == "spoken words"
 
 
-def test_assemblyai_reads_universal_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("UNIVERSAL_2", raising=False)
+def test_assemblyai_reads_universal_2(tmp_path: Path) -> None:
     clip = tmp_path / "clip.flac"
     clip.write_bytes(b"flac")
     with pytest.raises(ScriptError, match="UNIVERSAL_2 is not set"):
-        _text_from_assemblyai(clip)
+        _text_from_assemblyai(clip, ScriptCredentials(gemini_api_key="other-ear"))
 
 
-def test_workers_ai_refuses_to_hear_without_its_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("WHISPER_LARGE_V3_TURBO", raising=False)
+def test_workers_ai_refuses_to_hear_without_its_key(tmp_path: Path) -> None:
     clip = tmp_path / "clip.flac"
     clip.write_bytes(b"flac")
     with pytest.raises(ScriptError, match="WHISPER_LARGE_V3_TURBO is not set"):
-        _text_from_workers_ai(clip)
+        _text_from_workers_ai(clip, ScriptCredentials(gemini_api_key="other-ear"))
 
 
 def test_a_provider_clock_does_not_enter_the_script() -> None:

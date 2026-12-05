@@ -1,9 +1,9 @@
-"""Load clip-farm-studio/.env into os.environ. Existing process env wins."""
+"""Load clip-farm-studio/.env into os.environ. Existing process env wins. Composition root only."""
 
 import os
 from pathlib import Path
 
-_ENV_PATH = Path(__file__).resolve().parent / ".env"
+_ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 
 
 def load_env(path: Path = _ENV_PATH) -> None:

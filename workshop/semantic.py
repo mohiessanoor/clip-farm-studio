@@ -1,21 +1,15 @@
-"""Meaning-based evidence from a transcript. The provider does not cut."""
+"""Semantic provider. Meaning-based evidence from a transcript. The provider does not cut."""
 
 import json
-import os
+from dataclasses import dataclass
 
-import httpx
-
-import envfile
-
-envfile.load_env()
-
+from aigateway import GatewayError, exchange
+from config.credentials import SemanticCredentials
 from domain.signal import Signal, SignalKind
-from workshop.gemini_batch import GeminiBatchError, json_from_batch
 from workshop.transcript import Transcript, Word
 
 SEMANTIC_MODEL = "gemini-3.1-flash-lite"
 SEMANTIC_FALLBACK_MODEL = "deepseek-flash"
-_DEEPSEEK_CHAT = "https://api.deepseek.com/v1/chat/completions"
 _INSTRUCTION = (
     "Name the spoken passages that would work as short clips. "
     "Return JSON with one key passages, a list of objects with text "
@@ -29,6 +23,12 @@ class SemanticError(Exception):
     """The semantic payload could not be turned into signals."""
 
 
+@dataclass(frozen=True)
+class _Passage:
+    text: str
+    score: float
+
+
 def semantic_signals(
     job_id: str,
     transcript: Transcript,
@@ -39,7 +39,7 @@ def semantic_signals(
     joined, spans = _joined(transcript.words)
     signals: list[Signal] = []
     for passage in passages:
-        text = passage["text"]
+        text = passage.text
         cursor = 0
         while True:
             found = joined.find(text, cursor)
@@ -53,7 +53,7 @@ def semantic_signals(
                         kind=SignalKind.SEMANTIC,
                         start=covered[0].start,
                         end=covered[-1].end,
-                        score=passage["score"],
+                        score=passage.score,
                         metadata={"passage": text},
                     )
                 )
@@ -73,26 +73,28 @@ def semantic_request(transcript: Transcript) -> dict[str, object]:
     }
 
 
-def semantic_from_transcript(job_id: str, transcript: Transcript) -> tuple[Signal, ...]:
+def semantic_from_transcript(
+    job_id: str,
+    transcript: Transcript,
+    creds: SemanticCredentials,
+) -> tuple[Signal, ...]:
     """Gemini batch first. DeepSeek when Gemini is missing or busy."""
     request = semantic_request(transcript)
-    try:
-        payload = json_from_batch(SEMANTIC_MODEL, request)
-    except GeminiBatchError as exc:
-        wrapped = SemanticError(str(exc))
-        if not _gemini_busy(wrapped):
-            raise wrapped from exc
-        payload = _payload_from_deepseek(transcript)
+    gemini_key = (creds.gemini_api_key or "").strip()
+    if not gemini_key:
+        payload = _payload_from_deepseek(transcript, creds)
+    else:
+        try:
+            reply = exchange("gemini_batch", SEMANTIC_MODEL, request, creds)
+            payload = json.loads(reply.text, strict=False)
+        except GatewayError as exc:
+            wrapped = SemanticError(str(exc))
+            if not _gemini_busy(wrapped):
+                raise wrapped from exc
+            payload = _payload_from_deepseek(transcript, creds)
+        except json.JSONDecodeError as exc:
+            raise SemanticError(f"{SEMANTIC_MODEL} failed: did not return JSON") from exc
     return semantic_signals(job_id, transcript, payload)
-
-
-def _env_key(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value and name == "DEEPSEEK":
-        value = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    if not value:
-        raise SemanticError(f"{name} is not set")
-    return value
 
 
 def _gemini_busy(exc: SemanticError) -> bool:
@@ -111,14 +113,16 @@ def _gemini_busy(exc: SemanticError) -> bool:
     )
 
 
-def _payload_from_deepseek(transcript: Transcript) -> object:
-    key = _env_key("DEEPSEEK")
+def _payload_from_deepseek(transcript: Transcript, creds: SemanticCredentials) -> object:
+    key = (creds.deepseek_api_key or "").strip()
+    if not key:
+        raise SemanticError("DEEPSEEK is not set")
     spoken = " ".join(word.text for word in transcript.words)
     try:
-        response = httpx.post(
-            _DEEPSEEK_CHAT,
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-            json={
+        reply = exchange(
+            "deepseek_chat",
+            SEMANTIC_FALLBACK_MODEL,
+            {
                 "model": SEMANTIC_FALLBACK_MODEL,
                 "messages": [
                     {"role": "system", "content": _INSTRUCTION},
@@ -126,39 +130,29 @@ def _payload_from_deepseek(transcript: Transcript) -> object:
                 ],
                 "response_format": {"type": "json_object"},
             },
-            timeout=120.0,
+            creds,
         )
-    except httpx.HTTPError as exc:
-        detail = str(exc).strip() or exc.__class__.__name__
-        raise SemanticError(f"{SEMANTIC_FALLBACK_MODEL} failed: {detail}") from exc
-    if response.status_code != 200:
-        raise SemanticError(f"{SEMANTIC_FALLBACK_MODEL} failed: request failed: {response.status_code}")
-    try:
-        body = response.json()
-    except Exception as exc:
-        raise SemanticError(f"{SEMANTIC_FALLBACK_MODEL} failed: did not return JSON") from exc
-    choices = body.get("choices") if isinstance(body, dict) else None
-    message = choices[0].get("message") if isinstance(choices, list) and choices else None
-    raw = message.get("content") if isinstance(message, dict) else None
-    if not isinstance(raw, str) or not raw.strip():
+    except GatewayError as exc:
+        raise SemanticError(f"{SEMANTIC_FALLBACK_MODEL} failed: {exc}") from exc
+    if not reply.text.strip():
         raise SemanticError(f"{SEMANTIC_FALLBACK_MODEL} failed: returned no text")
     try:
-        return json.loads(raw, strict=False)
+        return json.loads(reply.text, strict=False)
     except json.JSONDecodeError as exc:
         raise SemanticError(f"{SEMANTIC_FALLBACK_MODEL} failed: did not return JSON") from exc
 
 
-def _passages(payload: object) -> tuple[dict[str, object], ...]:
+def _passages(payload: object) -> tuple[_Passage, ...]:
     if not isinstance(payload, dict) or not isinstance(payload.get("passages"), list):
         raise SemanticError("semantic payload is not passages")
-    parsed: list[dict[str, object]] = []
+    parsed: list[_Passage] = []
     for item in payload["passages"]:
         if not isinstance(item, dict):
             raise SemanticError("semantic payload is not passages")
         text = item.get("text")
         if not isinstance(text, str) or not text.strip():
             continue
-        parsed.append({"text": " ".join(text.split()), "score": _score(item.get("score"))})
+        parsed.append(_Passage(text=" ".join(text.split()), score=_score(item.get("score"))))
     return tuple(parsed)
 
 

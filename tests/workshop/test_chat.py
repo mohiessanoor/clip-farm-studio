@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from aigateway import GatewayError, GatewayReply
+from config.credentials import ChatCredentials
 from domain.signal import SignalKind
 from workshop.chat import (
     CHAT_FALLBACK_MODEL,
@@ -66,8 +68,9 @@ def test_read_chat_log_prefers_the_tray(tmp_path: Path) -> None:
 
 
 def test_an_empty_log_emits_no_signals() -> None:
-    assert chat_from_log("job-chat-1", "") == ()
-    assert chat_from_log("job-chat-1", "   ") == ()
+    creds = ChatCredentials(deepseek_api_key="test")
+    assert chat_from_log("job-chat-1", "", creds) == ()
+    assert chat_from_log("job-chat-1", "   ", creds) == ()
 
 
 def test_chat_prefers_deepseek_then_gemini() -> None:
@@ -83,56 +86,29 @@ def test_the_instruction_comes_before_the_log() -> None:
 
 
 def test_a_busy_deepseek_call_uses_gemini(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, object] = {}
+    calls: list[tuple[str, str, dict[str, object], object]] = []
 
-    def busy_deepseek(_log: str) -> object:
-        raise ChatError("deepseek-flash failed: 429")
+    def fake_exchange(
+        route: str,
+        model: str,
+        payload: dict[str, object],
+        creds: object,
+    ) -> GatewayReply:
+        calls.append((route, model, payload, creds))
+        if route == "deepseek_chat":
+            raise GatewayError("request failed: 429", status=429)
+        assert route == "gemini_batch"
+        return GatewayReply(status=200, text='{"peaks": [{"time": 70, "score": 0.5}]}')
 
-    class _State:
-        name = "JOB_STATE_SUCCEEDED"
-
-    class _Job:
-        name = "batches/chat-1"
-        state = _State()
-        dest = type(
-            "Dest",
-            (),
-            {
-                "inlined_responses": [
-                    type(
-                        "Inline",
-                        (),
-                        {
-                            "response": type(
-                                "Reply",
-                                (),
-                                {"text": '{"peaks": [{"time": 70, "score": 0.5}]}'},
-                            )(),
-                            "error": None,
-                        },
-                    )()
-                ]
-            },
-        )()
-
-    class _Batches:
-        def create(self, model: str, src: object, config: object = None) -> _Job:
-            seen["model"] = model
-            seen["src"] = src
-            return _Job()
-
-        def get(self, name: str) -> _Job:
-            return _Job()
-
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setattr("workshop.chat._payload_from_deepseek", busy_deepseek)
-    monkeypatch.setattr(
-        "workshop.gemini_batch._gemini_client",
-        lambda: type("Client", (), {"batches": _Batches()})(),
-    )
-    signals = chat_from_log("job-chat-1", "viewer: Pog")
-    assert seen["model"] == "gemini-2.5-flash-lite"
-    assert seen["src"][0]["contents"][0]["parts"][0]["text"] == "viewer: Pog"
+    monkeypatch.setattr("workshop.chat.exchange", fake_exchange)
+    creds = ChatCredentials(deepseek_api_key="ds-test", gemini_api_key="test-key")
+    signals = chat_from_log("job-chat-1", "viewer: Pog", creds)
+    assert [(route, model) for route, model, _, _ in calls] == [
+        ("deepseek_chat", "deepseek-flash"),
+        ("gemini_batch", "gemini-2.5-flash-lite"),
+    ]
+    assert calls[1][2]["contents"][0]["parts"][0]["text"] == "viewer: Pog"  # type: ignore[index]
+    assert calls[1][3] is creds
     assert len(signals) == 1
     assert signals[0].kind is SignalKind.CHAT
     assert signals[0].start == 70.0

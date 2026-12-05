@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from workshop.acquire import acquire_url
+from workshop.acquire import AcquireError, acquire_url
 
 
 def test_a_live_url_is_captured_for_a_bounded_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -23,3 +23,14 @@ def test_a_live_url_is_captured_for_a_bounded_time(tmp_path: Path, monkeypatch: 
     assert args[0] == "streamlink"
     duration = args[args.index("--hls-duration") + 1]
     assert duration.strip()
+
+
+def test_a_missing_binary_raises_acquire_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing_binary(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise FileNotFoundError("No such file or directory: 'yt-dlp'")
+
+    monkeypatch.setattr("workshop.acquire.subprocess.run", missing_binary)
+    with pytest.raises(AcquireError, match="yt-dlp is not installed"):
+        acquire_url("https://www.youtube.com/watch?v=abc123", tmp_path)

@@ -38,6 +38,12 @@ def test_file_url_is_illegal() -> None:
         url_source("file:///C:/secret.mp4")
 
 
+@pytest.mark.parametrize("raw", ["http://:8080/x", "http://user@/x", "https:///x"])
+def test_a_url_without_a_host_is_illegal(raw: str) -> None:
+    with pytest.raises(SourceError, match="no host"):
+        url_source(raw)
+
+
 def test_empty_url_is_illegal() -> None:
     with pytest.raises(SourceError):
         url_source("   ")

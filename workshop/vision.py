@@ -1,15 +1,19 @@
-"""Picture-based evidence on the timeline. The provider does not cut."""
+"""Vision provider. Picture-based evidence on the timeline. The provider does not cut."""
 
 import base64
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
+from config.credentials import VisionCredentials
 from domain.signal import Signal, SignalKind
 from workshop.openrouter import OpenRouterError, run_jsonl_lines
 from workshop.yolo import YoloError, detection_frame
 
 VISION_MODEL = "qwen/qwen3-vl-8b-instruct"
 _FRAME_SECONDS = 0.5
+_MAX_QWEN_POSTS = 40
+_MIN_QWEN_GAP_SECONDS = 15.0
 _INSTRUCTION = (
     "Name what the picture shows that would mark a clip-worthy moment. "
     "Return JSON with text (what is in the frame) and optional score from 0 to 1. "
@@ -21,6 +25,12 @@ _detection_frame = detection_frame
 
 class VisionError(Exception):
     """The vision payload could not be turned into signals."""
+
+
+@dataclass(frozen=True)
+class _VisionEvent:
+    text: str
+    score: float
 
 
 def vision_detections(media: Path, duration_seconds: float) -> dict[str, object]:
@@ -60,13 +70,18 @@ def vision_request(index: int, frame: bytes) -> dict[str, object]:
     }
 
 
-def vision_events(frames: tuple[bytes, ...]) -> dict[str, object]:
-    """Qwen names each detection frame in order. A time in the reply is discarded."""
+def vision_events(
+    frames: tuple[bytes, ...],
+    creds: VisionCredentials,
+) -> dict[str, object]:
+    """Qwen names at most 40 gated frames in order. A time in the reply is discarded."""
     if not frames:
         return {"events": []}
+    if len(frames) > _MAX_QWEN_POSTS:
+        raise VisionError(f"vision_events accepts at most {_MAX_QWEN_POSTS} gated frames")
     jsonl = "\n".join(json.dumps(vision_request(index, frame)) for index, frame in enumerate(frames))
     try:
-        raw = _run_openrouter(jsonl)
+        raw = _run_openrouter(jsonl, creds)
     except OpenRouterError as exc:
         raise VisionError(str(exc)) from exc
     return _events_from_output(raw, len(frames))
@@ -76,8 +91,9 @@ def vision_from_media(
     job_id: str,
     media: Path,
     duration_seconds: float,
+    creds: VisionCredentials | None = None,
 ) -> tuple[Signal, ...]:
-    """YOLO first. Qwen names the hits. A missing name still keeps the clock."""
+    """YOLO first. Qwen names a gated subset. A miss still keeps the clock."""
     try:
         detections, frames = _scan(media, duration_seconds)
     except YoloError as exc:
@@ -85,10 +101,15 @@ def vision_from_media(
     hits = detections.get("detections") if isinstance(detections, dict) else None
     if not isinstance(hits, list) or not hits:
         return ()
-    try:
-        events = vision_events(frames)
-    except VisionError:
-        events = {"events": []}
+    if creds is None:
+        events: dict[str, object] = {"events": []}
+    else:
+        indexes = _qwen_indexes(_hit_times(hits), len(frames))
+        try:
+            named = vision_events(tuple(frames[index] for index in indexes), creds)
+        except VisionError:
+            named = {"events": []}
+        events = _place_named_events(len(hits), indexes, named)
     return vision_signals(job_id, detections, events)
 
 
@@ -103,8 +124,8 @@ def vision_signals(
     signals: list[Signal] = []
     for index, moment in enumerate(moments):
         event = events[index] if index < len(events) else None
-        label = event["text"] if event is not None else ""
-        score = event["score"] if event is not None else 1.0
+        label = event.text if event is not None else ""
+        score = event.score if event is not None else 1.0
         metadata: dict[str, object] = {"label": label} if label else {}
         signals.append(
             Signal(
@@ -136,16 +157,16 @@ def _detections(payload: object) -> tuple[float, ...]:
     return tuple(times)
 
 
-def _events(payload: object) -> tuple[dict[str, object], ...]:
+def _events(payload: object) -> tuple[_VisionEvent, ...]:
     if not isinstance(payload, dict) or not isinstance(payload.get("events"), list):
         raise VisionError("vision payload is not events")
-    parsed: list[dict[str, object]] = []
+    parsed: list[_VisionEvent] = []
     for item in payload["events"]:
         if not isinstance(item, dict):
             raise VisionError("vision payload is not events")
         text = item.get("text")
         label = " ".join(text.split()) if isinstance(text, str) else ""
-        parsed.append({"text": label, "score": _score(item.get("score"))})
+        parsed.append(_VisionEvent(text=label, score=_score(item.get("score"))))
     return tuple(parsed)
 
 
@@ -169,8 +190,61 @@ def _scan(media: Path, duration_seconds: float) -> tuple[dict[str, object], tupl
     return {"detections": hits}, tuple(frames)
 
 
-def _run_openrouter(jsonl: str) -> str:
-    return run_jsonl_lines(jsonl, VISION_MODEL)
+def _hit_times(hits: list[object]) -> tuple[float | None, ...]:
+    times: list[float | None] = []
+    for item in hits:
+        if not isinstance(item, dict):
+            times.append(None)
+            continue
+        raw = item.get("time", item.get("timestamp"))
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or float(raw) < 0:
+            times.append(None)
+            continue
+        times.append(float(raw))
+    return tuple(times)
+
+
+def _qwen_indexes(times: tuple[float | None, ...], frame_count: int) -> tuple[int, ...]:
+    """At most 40 hits, at least 15 seconds apart, spread by clock time across the log."""
+    thinned: list[tuple[int, float]] = []
+    last: float | None = None
+    for index, moment in enumerate(times):
+        if moment is None or index >= frame_count:
+            continue
+        if last is None or moment - last >= _MIN_QWEN_GAP_SECONDS:
+            thinned.append((index, moment))
+            last = moment
+    if len(thinned) <= _MAX_QWEN_POSTS:
+        return tuple(index for index, _moment in thinned)
+    first_clock = thinned[0][1]
+    span = thinned[-1][1] - first_clock
+    remaining = list(thinned)
+    chosen: list[int] = []
+    for slot in range(_MAX_QWEN_POSTS):
+        target = first_clock + span * slot / (_MAX_QWEN_POSTS - 1)
+        best = min(remaining, key=lambda pair: (abs(pair[1] - target), pair[0]))
+        chosen.append(best[0])
+        remaining.remove(best)
+    chosen.sort()
+    return tuple(chosen)
+
+
+def _place_named_events(
+    count: int,
+    indexes: tuple[int, ...],
+    named: dict[str, object],
+) -> dict[str, object]:
+    slots = named.get("events")
+    named_events = slots if isinstance(slots, list) else []
+    events: list[object] = [{"text": "", "score": 1.0} for _ in range(count)]
+    for slot, index in enumerate(indexes):
+        if slot < len(named_events):
+            events[index] = named_events[slot]
+    return {"events": events}
+
+
+def _run_openrouter(jsonl: str, creds: VisionCredentials) -> str:
+    return run_jsonl_lines(jsonl, VISION_MODEL, creds)
 
 
 def _events_from_output(raw: str, count: int) -> dict[str, object]:

@@ -1,12 +1,13 @@
 """One clip becomes a public YouTube video."""
 
 import json
-import os
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Any
 
+from config.credentials import YouTubeCredentials
 from domain.clip import Clip
 from domain.upload import UploadError
 
@@ -14,6 +15,7 @@ _TITLE_LIMIT = 100
 _CAPTION_LIMIT = 5000
 _TOKEN_URL = "https://oauth2.googleapis.com/token"
 _INSERT_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
+
 
 #how should a clip appear on youtube?
 def insert_body(clip: Clip) -> dict[str, object]:
@@ -30,28 +32,23 @@ def insert_body(clip: Clip) -> dict[str, object]:
         },
     }
 
+
 #orchestrator function. clean dependency chain.
-def publish_video(clip: Clip) -> str:
-    """Resumable videos.insert. One session, then the file, then the watch URL."""    
+def publish_video(clip: Clip, creds: YouTubeCredentials) -> str:
+    """Resumable videos.insert. One session, then the file, then the watch URL."""
     if not clip.path.is_file():
         raise UploadError("youtube clip file is missing")
-    refresh_token = _env("YOUTUBE_REFRESH_TOKEN")
-    client = _desktop_client()
+    refresh_token = creds.refresh_token.strip()
+    if not refresh_token:
+        raise UploadError("YOUTUBE_REFRESH_TOKEN is not set")
+    client = _desktop_client(creds.client_file)
     access_token = _access_token(client, refresh_token)
     session = _open_session(access_token, clip)
     video_id = _send_file(session, access_token, clip)
     return f"https://youtu.be/{video_id}"
 
 
-def _env(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value:
-        raise UploadError(f"{name} is not set")
-    return value
-
-
-def _desktop_client() -> dict[str, str]:
-    path = Path(_env("YOUTUBE_CLIENT_FILE"))
+def _desktop_client(path: Path) -> dict[str, str]:
     if not path.is_file():
         raise UploadError("youtube client file is missing")
     try:
@@ -66,7 +63,6 @@ def _desktop_client() -> dict[str, str]:
     if not client_id or not client_secret:
         raise UploadError("youtube client file is not a desktop client")
     return {"client_id": client_id, "client_secret": client_secret}
-
 
 
 #headers are metadata about requests. here oauth expects formdata via content type
@@ -93,6 +89,7 @@ def _access_token(client: dict[str, str], refresh_token: str) -> str:
         raise UploadError("youtube refresh did not return an access token")
     return str(token)
 
+
 #headers are metadata about requests.
 # talk to yt api server and give details and ill give you a temporary upload mailbox. headers serve for authorization
 def _open_session(access_token: str, clip: Clip) -> str:
@@ -116,6 +113,7 @@ def _open_session(access_token: str, clip: Clip) -> str:
     if not session:
         raise UploadError("youtube upload session is missing")
     return session
+
 
 #send the file to the upload mailbox. note every req to yt api has to have a token
 def _send_file(session: str, access_token: str, clip: Clip) -> str:
@@ -147,6 +145,7 @@ def _open(request: urllib.request.Request) -> tuple[int, dict[str, str], bytes]:
         payload = exc.read()
         raise _failure(_prefix(request.full_url), exc.code, payload) from None
 
+
 #to differentiate between authentication and upload failures. _open is used for both.
 def _prefix(url: str) -> str:
     if url.startswith(_TOKEN_URL):
@@ -154,7 +153,7 @@ def _prefix(url: str) -> str:
     return "youtube upload failed"
 
 
-def _json(status: int, payload: bytes, prefix: str) -> dict:
+def _json(status: int, payload: bytes, prefix: str) -> dict[str, Any]:
     if status >= 400:
         raise _failure(prefix, status, payload)
     try:
@@ -175,7 +174,7 @@ def _failure(prefix: str, status: int, payload: bytes) -> UploadError:
     if isinstance(parsed, dict):
         error = parsed.get("error")
         if isinstance(error, str):
-            reason = parsed.get("error_description") or error
+            reason = str(parsed.get("error_description") or error)
         elif isinstance(error, dict):
             reason = str(error.get("message") or "")
     reason = " ".join(str(reason).split())[:200]

@@ -3,12 +3,13 @@
 import subprocess
 from pathlib import Path
 
+from config.loader import safe_subprocess_env
 from domain.clip import Clip
-from workshop.banner import overlay_hook
+from domain.span import Span
+from workshop.polish import overlay_hook
 from workshop.layout import StackLayout, stack_filter
-from workshop.punch import punch_clip
-from workshop.spans import Span
-from workshop.tighten import tighten_clip
+from workshop.polish import punch_clip
+from workshop.polish import tighten_clip
 
 
 class CutError(Exception):
@@ -83,6 +84,7 @@ def _run_ffmpeg(
         check=False,
         capture_output=True,
         text=True,
+        env=safe_subprocess_env(),
     )
     if completed.returncode != 0:
         detail = completed.stderr.strip() or "ffmpeg failed"

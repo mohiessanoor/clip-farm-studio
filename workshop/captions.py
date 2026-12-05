@@ -4,6 +4,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from config.loader import safe_subprocess_env
 from workshop.transcript import Transcript, Word
 
 
@@ -105,6 +106,7 @@ def burn_captions(video_path: Path, transcript: Transcript, destination_dir: Pat
         check=False,
         capture_output=True,
         text=True,
+        env=safe_subprocess_env(),
     )
     if completed.returncode != 0:
         detail = completed.stderr.strip() or "ffmpeg failed"

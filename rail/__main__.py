@@ -5,7 +5,9 @@ import os
 from redis import Redis
 from rq import SimpleWorker
 
-from rail import QUEUE_NAME, SERIALIZER
+from config import env as envfile
+from config.loader import load_worker_credentials
+from rail import QUEUE_NAME, SERIALIZER, configure_worker_credentials
 
 
 def main() -> None:
@@ -14,7 +16,12 @@ def main() -> None:
     The default shift finishes the tickets already on the rail and exits.
     Compose sets WORKER_BURST=false so the same command waits for the next ticket.
     """
-    redis_url = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0")
+    envfile.load_env()
+    creds = load_worker_credentials()
+    configure_worker_credentials(creds)
+    redis_url = (
+        creds.rail.redis_url if creds.rail is not None and creds.rail.redis_url else None
+    ) or "redis://127.0.0.1:6379/0"
     burst = os.environ.get("WORKER_BURST", "true").lower() != "false"
     connection = Redis.from_url(redis_url)
     worker = SimpleWorker([QUEUE_NAME], connection=connection, serializer=SERIALIZER)
