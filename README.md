@@ -1,6 +1,8 @@
 # Clip Farm Studio
 
-Clip Farm Studio is a Python-based media workflow that turns long-form streams and videos into short-form clips. 
+How do you clip streams without having to watch streams? How do you use LLMs without being subject to their caprices? You design a system that grants capability not authority.
+
+Clip Farm Studio is a Python-based media workflow that turns long-form streams and videos into short-form clips.
 
 The system discovers or accepts sources, builds transcripts, extracts semantic and chat signals, selects highlight candidates, cuts clips, prepares upload metadata, and manages later publishing.
 
@@ -41,14 +43,14 @@ The goal is:
 
 Clip Farm Studio deliberately separates:
 
-| Stage | Responsibility |
-| --- | --- |
-| Discovery | Finds candidates |
+| Stage     | Responsibility                       |
+| --------- | ------------------------------------ |
+| Discovery | Finds candidates                     |
 | Admission | Decides which candidates become jobs |
-| Providers | Produce evidence |
-| Selector | Produces decisions |
-| Workshop | Produces artefacts |
-| Upload | Performs platform delivery |
+| Providers | Produce evidence                     |
+| Selector  | Produces decisions                   |
+| Workshop  | Produces artefacts                   |
+| Upload    | Performs platform delivery           |
 
 A provider may not perform the responsibility of a later stage.
 
@@ -80,14 +82,14 @@ For staged build history and rationale, see [`JOURNEY.md`](JOURNEY.md). For a sh
 
 ### Important Documents
 
-| File | Purpose |
-| --- | --- |
-| [`README.md`](README.md) | Project overview |
-| [`docs/ui/`](docs/ui/) | Operator-window screenshots |
-| [`TOPOLOGY.md`](TOPOLOGY.md) | Package map and ownership guide |
-| [`SPEC.md`](SPEC.md) | Authoritative product specification |
-| [`JOURNEY.md`](JOURNEY.md) | Historical build order and stage rationale |
-| [`AGENTS.md`](AGENTS.md) | Short entry for a later agent |
+| File                                               | Purpose                                                |
+| -------------------------------------------------- | ------------------------------------------------------ |
+| [`README.md`](README.md)                           | Project overview                                       |
+| [`docs/ui/`](docs/ui/)                             | Operator-window screenshots                            |
+| [`TOPOLOGY.md`](TOPOLOGY.md)                       | Package map and ownership guide                        |
+| [`SPEC.md`](SPEC.md)                               | Authoritative product specification                    |
+| [`JOURNEY.md`](JOURNEY.md)                         | Historical build order and stage rationale             |
+| [`AGENTS.md`](AGENTS.md)                           | Short entry for a later agent                          |
 | [`tests/traceability.yml`](tests/traceability.yml) | Functional requirements, invariants, impossible states |
 
 ### When Documents Disagree
@@ -282,7 +284,6 @@ The system is designed for:
 - One operator
 - One channel per instance
 - One deployment layout (laptop cook + RackNerd publish)
-
 
 ## Development Notes
 
