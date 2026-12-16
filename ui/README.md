@@ -17,3 +17,5 @@ Map: [`../TOPOLOGY.md`](../TOPOLOGY.md). Proofs: [`../tests/ui/`](../tests/ui/RE
 | `templates/index.html` | The one page the till renders. |
 
 A link or a file waits for confirmation. WATCH fills the result surface with that job's SSE. QUERY reads. Bare `clear` empties the result surface (`clear_results` in OpenClaw — not a fifth intent, not MCP). There is no fifth intent. MCP is not used to publish, upload, delete, sync, approve, confirm, admit, or execute.
+
+Screenshots of the live bar: [`../docs/ui/`](../docs/ui/). LINK confirm and admission, WATCH, and QUERY inspect lists are also shown in the top-level [`README.md`](../README.md).

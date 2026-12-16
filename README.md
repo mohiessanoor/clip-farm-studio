@@ -83,6 +83,7 @@ For staged build history and rationale, see [`JOURNEY.md`](JOURNEY.md). For a sh
 | File | Purpose |
 | --- | --- |
 | [`README.md`](README.md) | Project overview |
+| [`docs/ui/`](docs/ui/) | Operator-window screenshots |
 | [`TOPOLOGY.md`](TOPOLOGY.md) | Package map and ownership guide |
 | [`SPEC.md`](SPEC.md) | Authoritative product specification |
 | [`JOURNEY.md`](JOURNEY.md) | Historical build order and stage rationale |
@@ -149,6 +150,12 @@ Admit a source URL.
 URL → Preview → Confirm → Admit
 ```
 
+A pasted YouTube URL waits on Confirm. Admission then returns the new job id.
+
+![LINK confirm for a pasted YouTube URL](docs/ui/link-confirm.png)
+
+![LINK admission returns the job id](docs/ui/link-admitted.png)
+
 ### FILE
 
 Sync a file.
@@ -165,6 +172,8 @@ Attach live job monitoring through SSE.
 Watch → Job View → Live Updates
 ```
 
+![WATCH view for a pending job](docs/ui/watch-pending.png)
+
 ### QUERY
 
 Read-only inspection.
@@ -173,7 +182,11 @@ Read-only inspection.
 Question → Operator MCP → Ledger Reads → Answer
 ```
 
-QUERY never modifies studio state.
+QUERY never modifies studio state. These shots show inspect answers for completed jobs and failed jobs.
+
+![QUERY list of completed jobs](docs/ui/query-completed-jobs.png)
+
+![QUERY list of failed jobs](docs/ui/query-failed-jobs.png)
 
 ## Operator MCP
 
