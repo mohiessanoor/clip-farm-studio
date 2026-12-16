@@ -1,0 +1,24 @@
+[Unit]
+Description=Clip Farm Studio upload worker (%i instance)
+After=network-online.target redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vault
+Group=vault
+WorkingDirectory=/opt/clipfarm/app
+EnvironmentFile=/var/lib/clipfarm/%i/.env
+Environment=WORKER_BURST=false
+ExecStart=/opt/clipfarm/venv/bin/python -m rail upload
+Restart=on-failure
+RestartSec=10
+KillMode=control-group
+MemoryMax=1200M
+CPUQuota=150%
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/clipfarm/%i /tmp
+
+[Install]
+WantedBy=multi-user.target

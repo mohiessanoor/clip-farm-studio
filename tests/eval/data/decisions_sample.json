@@ -1,0 +1,28 @@
+[
+  {
+    "start": 0.1,
+    "end": 60.04,
+    "text": "Coming down to the wire right here.",
+    "cells": {
+      "semantic": 0.95,
+      "chat": 0.4,
+      "vision": 0.0
+    },
+    "score": 1.35,
+    "chooser": "selector",
+    "reason": "Peak intensity in the final moments of the match."
+  },
+  {
+    "start": 120.0,
+    "end": 180.0,
+    "text": "Even fallback window with no semantic reason.",
+    "cells": {
+      "semantic": 0.0,
+      "chat": 0.0,
+      "vision": 0.0
+    },
+    "score": 0.0,
+    "chooser": "even",
+    "reason": ""
+  }
+]

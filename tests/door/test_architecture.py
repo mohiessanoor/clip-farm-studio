@@ -11,6 +11,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 
 # Modules the API process must never load: they cook, listen, watch, or post.
+# CR-003 (INV-TILL-NO-AIGATEWAY): hard ban on aigateway in the till/API process
+# is restored; QUERY uses injected local Qwen instead of aigateway.
 COOKING_MODULES = (
     "workshop",
     "aigateway",
@@ -85,6 +87,20 @@ def test_the_image_copies_every_package_the_processes_import() -> None:
     assert not missing, f"Dockerfile does not COPY {missing}"
 
 
+def test_the_image_copies_the_listing_package() -> None:
+    assert (ROOT / "listing").is_dir()
+    assert list((ROOT / "listing").rglob("*.py")), "listing has no code to copy"
+    lines = (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
+    assert "COPY listing listing" in [line.strip() for line in lines]
+
+
+def test_the_image_copies_operator_inspect_packages() -> None:
+    lines = [line.strip() for line in (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()]
+    for package in ("ui", "query", "operator_mcp"):
+        assert (ROOT / package).is_dir(), f"{package} package must exist"
+        assert f"COPY {package} {package}" in lines, f"Dockerfile must COPY {package}"
+
+
 def test_one_queue_and_one_worker_keep_media_concurrency_at_one() -> None:
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
     services = compose["services"]
@@ -98,7 +114,7 @@ def test_one_queue_and_one_worker_keep_media_concurrency_at_one() -> None:
     assert "scale" not in worker
     assert worker.get("deploy", {}).get("replicas", 1) == 1
 
-    # The till builds the one queue handle that carries cook and upload tickets.
+    # The till builds one queue handle for cook tickets and one for upload tickets.
     queue_calls = []
     for path in sorted((ROOT / "door").glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -109,9 +125,9 @@ def test_one_queue_and_one_worker_keep_media_concurrency_at_one() -> None:
                 and node.func.id == "Queue"
             ):
                 queue_calls.append((path.name, ast.unparse(node.args[0])))
-    assert queue_calls == [("api.py", "QUEUE_NAME")]
+    assert queue_calls == [("api.py", "QUEUE_NAME"), ("api.py", "UPLOAD_QUEUE_NAME")]
 
-    # The worker listens on that one queue, one job at a time.
+    # The worker listens on one queue, picked by argv, one job at a time.
     main = ast.parse((ROOT / "rail" / "__main__.py").read_text(encoding="utf-8"))
     listens = [
         ast.unparse(node.args[0])
@@ -120,4 +136,42 @@ def test_one_queue_and_one_worker_keep_media_concurrency_at_one() -> None:
         and isinstance(node.func, ast.Name)
         and node.func.id == "SimpleWorker"
     ]
-    assert listens == ["[QUEUE_NAME]"]
+    assert listens == ["[queue_name_for(sys.argv[1:])]"]
+
+
+def test_the_upload_entrypoint_listens_on_the_upload_queue_not_the_cook_queue() -> None:
+    from rail import QUEUE_NAME, UPLOAD_QUEUE_NAME
+    from rail.__main__ import queue_name_for
+
+    # Not vacuous: the two queues really differ.
+    assert QUEUE_NAME == "studio"
+    assert UPLOAD_QUEUE_NAME == "studio-upload"
+    assert queue_name_for(["upload"]) == UPLOAD_QUEUE_NAME
+    assert queue_name_for(["upload"]) != QUEUE_NAME
+    # Cook stays the default shift.
+    assert queue_name_for([]) == QUEUE_NAME
+    assert queue_name_for(["something-else"]) == QUEUE_NAME
+
+
+def test_the_till_enqueues_uploads_on_the_upload_queue_only() -> None:
+    tree = ast.parse((ROOT / "door" / "uploads.py").read_text(encoding="utf-8"))
+    enqueued_on = [
+        ast.unparse(node.func.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "enqueue"
+    ]
+    assert enqueued_on == ["app.state.upload_queue"]
+
+    api = ast.parse((ROOT / "door" / "api.py").read_text(encoding="utf-8"))
+    handles = {}
+    for node in ast.walk(api):
+        if (
+            isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Attribute)
+            and node.targets[0].attr in {"queue", "upload_queue"}
+        ):
+            names = {n.id for n in ast.walk(node.value) if isinstance(n, ast.Name)}
+            handles[node.targets[0].attr] = names & {"QUEUE_NAME", "UPLOAD_QUEUE_NAME"}
+    assert handles == {"queue": {"QUEUE_NAME"}, "upload_queue": {"UPLOAD_QUEUE_NAME"}}

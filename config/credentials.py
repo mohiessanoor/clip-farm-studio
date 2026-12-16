@@ -118,6 +118,40 @@ class InstagramCredentials:
 
 
 @dataclass(frozen=True)
+class TwitchCredentials:
+    """Scoped credentials for the Twitch discovery provider. Not a gateway route."""
+
+    client_id: str = field(repr=False)
+    access_token: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if not _has_value(self.client_id) or not _has_value(self.access_token):
+            raise ValueError("TwitchCredentials requires client_id and access_token")
+
+
+@dataclass(frozen=True)
+class YouTubeDataCredentials:
+    """API key for the YouTube Data API. The upload token is a different credential."""
+
+    api_key: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if not _has_value(self.api_key):
+            raise ValueError("YouTubeDataCredentials requires api_key")
+
+
+@dataclass(frozen=True)
+class KickCredentials:
+    """App access token for Kick's public API."""
+
+    access_token: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if not _has_value(self.access_token):
+            raise ValueError("KickCredentials requires access_token")
+
+
+@dataclass(frozen=True)
 class TikTokCredentials:
     """Scoped session configuration for TikTok browser uploads."""
 

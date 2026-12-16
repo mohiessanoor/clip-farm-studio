@@ -1,5 +1,7 @@
 """Stamp the script onto the wav. The aligner owns the clocks. The ears own the words."""
 
+import json
+import logging
 import wave
 from pathlib import Path
 from typing import Any
@@ -11,6 +13,10 @@ from workshop.transcript import Transcript, TranscriptError, Word, transcript_fr
 _MODEL_NAME = "distil-large-v3"
 _SPOKEN_LANGUAGES = frozenset({"en"})
 _DETECT_SECONDS = 30
+# Cap how many mismatch samples land on the tray. The count itself is uncapped.
+_SEAM_SAMPLE_LIMIT = 40
+
+logger = logging.getLogger(__name__)
 
 
 class AlignError(Exception):
@@ -44,11 +50,16 @@ def _detection_audio(wav_path: Path) -> Any:
     return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / np.float32(32768.0)
 
 
-def _spoken_language(wav_path: Path) -> str:
+def spoken_language(wav_path: Path) -> str:
+    """The primary tag spoken on this wav. Raises when it is not English."""
     language, _probability, _rest = _model().detect_language(_detection_audio(wav_path))
     if not isinstance(language, str) or language not in _SPOKEN_LANGUAGES:
         raise AlignError(f"spoken language is {language}")
     return language
+
+
+def _spoken_language(wav_path: Path) -> str:
+    return spoken_language(wav_path)
 
 
 def _word_clocks(part: object, duration_seconds: float) -> tuple[float, float] | None:
@@ -102,22 +113,54 @@ def drop_seam_duplicates(
     kept: tuple[Word, ...],
     incoming: tuple[Word, ...],
     previous_slice: tuple[float, float] | None,
-) -> tuple[tuple[Word, ...], tuple[Word, ...]]:
-    """Drop words whose absolute span already sits in the previous tile. Text is the checksum."""
+) -> tuple[tuple[Word, ...], tuple[Word, ...], tuple[dict[str, object], ...]]:
+    """Drop words whose absolute span already sits in the previous tile.
+
+    Time owns the seam. Text is telemetry only: a matching word is a clean drop;
+    a mismatch still drops the incoming word (the earlier tile keeps the span) and
+    is recorded for eval. It never fails the align.
+    """
     if previous_slice is None:
-        return kept, incoming
+        return kept, incoming, ()
     prev_start, prev_end = previous_slice
     extra: list[Word] = []
+    samples: list[dict[str, object]] = []
     for word in incoming:
         if word.start >= prev_start and word.end <= prev_end:
             overlaps = tuple(item for item in kept if item.start < word.end and word.start < item.end)
             if not overlaps or not any(
                 _seam_key(item.text) == _seam_key(word.text) for item in overlaps
             ):
-                raise AlignError("seam checksum mismatch")
+                samples.append(
+                    {
+                        "incoming": word.text,
+                        "kept": [item.text for item in overlaps],
+                        "start": word.start,
+                        "end": word.end,
+                    }
+                )
             continue
         extra.append(word)
-    return kept, tuple(extra)
+    return kept, tuple(extra), tuple(samples)
+
+
+def write_seam_telemetry(
+    destination_dir: Path,
+    *,
+    mismatch_count: int,
+    samples: tuple[dict[str, object], ...],
+) -> Path:
+    """Eval evidence. A high count is a warning on the tray, not a FAILED job."""
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    path = destination_dir / "seam_telemetry.json"
+    payload = {
+        "kind": "seam_telemetry",
+        "mismatch_count": mismatch_count,
+        "fails_align": False,
+        "samples": list(samples[:_SEAM_SAMPLE_LIMIT]),
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return path
 
 
 def align_script(
@@ -135,15 +178,30 @@ def align_script(
     language = _spoken_language(wav_path)
     kept: list[Word] = []
     previous: tuple[float, float] | None = None
+    samples: list[dict[str, object]] = []
     for text, clip_path, window in zip(parts, clip_paths, windows, strict=True):
         origin, length = window
         relative = words_from_alignment(text, clip_path, length)
-        _, extra = drop_seam_duplicates(tuple(kept), shift_words(relative, origin), previous)
+        _, extra, seam_hits = drop_seam_duplicates(
+            tuple(kept), shift_words(relative, origin), previous
+        )
+        samples.extend(seam_hits)
         kept.extend(extra)
         previous = (origin, origin + length)
+    mismatch_count = len(samples)
+    if mismatch_count:
+        logger.warning("seam checksum mismatches=%s (telemetry only; align continues)", mismatch_count)
+    write_seam_telemetry(
+        destination_dir,
+        mismatch_count=mismatch_count,
+        samples=tuple(samples),
+    )
     try:
         transcript = transcript_from_words(kept, duration_seconds, language=language)
     except TranscriptError as exc:
         raise AlignError(str(exc)) from exc
     write_transcript(transcript, destination_dir)
     return transcript
+
+
+

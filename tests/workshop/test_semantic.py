@@ -37,6 +37,26 @@ def test_a_passage_takes_clocks_from_the_transcript() -> None:
     assert signals[0].end == 0.9
     assert signals[0].score == 1.0
     assert signals[0].metadata["passage"] == "hello world"
+    assert "reason" not in signals[0].metadata
+
+
+def test_a_stated_reason_is_kept_on_the_signal() -> None:
+    transcript = _transcript(("hello", 0.0, 0.4), ("world", 0.4, 0.9))
+    signals = semantic_signals(
+        "job-semantic-1",
+        transcript,
+        {
+            "passages": [
+                {
+                    "text": "hello world",
+                    "score": 0.8,
+                    "reason": "  Punchy reaction that stands alone.  ",
+                }
+            ]
+        },
+    )
+    assert signals[0].metadata["passage"] == "hello world"
+    assert signals[0].metadata["reason"] == "Punchy reaction that stands alone."
 
 
 def test_a_stated_score_is_kept() -> None:
@@ -74,6 +94,16 @@ def test_a_repeated_passage_marks_every_clock() -> None:
     assert signals[1].metadata["passage"] == "Let's do it."
 
 
+def test_a_passage_that_does_not_move_forward_is_dropped() -> None:
+    transcript = _transcript(("later", 5.0, 5.4), ("now", 1.0, 1.4), ("hello", 2.0, 2.4))
+    signals = semantic_signals(
+        "job-semantic-1",
+        transcript,
+        {"passages": [{"text": "later now", "score": 0.9}, {"text": "hello", "score": 0.5}]},
+    )
+    assert [(signal.start, signal.end, signal.score) for signal in signals] == [(2.0, 2.4, 0.5)]
+
+
 def test_an_unmatched_passage_is_dropped() -> None:
     transcript = _transcript(("hello", 0.0, 0.4), ("world", 0.4, 0.9))
     signals = semantic_signals(
@@ -93,7 +123,9 @@ def test_a_payload_that_is_not_passages_is_refused() -> None:
 def test_the_instruction_comes_before_the_transcript() -> None:
     request = semantic_request(_transcript(("hello", 0.0, 0.4), ("world", 0.4, 0.9)))
     assert request["contents"][0]["parts"][0]["text"] == "hello world"
-    assert "timestamps" in request["config"]["system_instruction"].lower()
+    instruction = request["config"]["system_instruction"].lower()
+    assert "timestamps" in instruction
+    assert "reason" in instruction
     assert request["config"]["response_mime_type"] == "application/json"
 
 

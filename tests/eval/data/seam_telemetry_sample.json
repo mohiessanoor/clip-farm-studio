@@ -1,0 +1,19 @@
+{
+  "kind": "seam_telemetry",
+  "mismatch_count": 3,
+  "fails_align": false,
+  "samples": [
+    {
+      "incoming": "goodbye",
+      "kept": ["hello"],
+      "start": 590.0,
+      "end": 590.4
+    },
+    {
+      "incoming": "orphan",
+      "kept": [],
+      "start": 591.2,
+      "end": 591.5
+    }
+  ]
+}

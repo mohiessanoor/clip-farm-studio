@@ -1,0 +1,6 @@
+{
+  "description": "Twitch live capped at two; third live is YouTube. Three VODs across platforms. PASSED quiet excluded.",
+  "outcome": {
+    "seated_ids": ["tw1", "tw2", "yt1", "vod1", "vod2", "vod3"]
+  }
+}

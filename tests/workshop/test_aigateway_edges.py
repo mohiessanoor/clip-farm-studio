@@ -21,7 +21,20 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _AI_SDK_MODULES = {"google.genai", "google.generativeai", "openai", "assemblyai", "anthropic"}
 _HTTP_CLIENT_MODULES = {"httpx", "requests", "aiohttp", "urllib.request", "http.client"}
 # SPEC: YouTube, Graph, and TikTok stay on their publishers.
-_UPLOAD_PUBLISHERS = {"upload/youtube.py", "upload/instagram.py", "upload/tiktok.py"}
+# A discovery provider owns its platform client. That client is not a billed model call.
+_OWN_HTTP_CLIENTS = {
+    "upload/youtube.py",
+    "upload/instagram.py",
+    "upload/tiktok.py",
+    "discovery/twitch.py",
+    "discovery/youtube.py",
+    "discovery/kick.py",
+    # Stage 6.5 cadence posts to the local till upload door — not a billed model call.
+    "cadence/request.py",
+    "cadence/__main__.py",
+    # Local laptop Qwen (Ollama localhost) — not a billed remote vendor.
+    "local_qwen/__init__.py",
+}
 _VENDOR_HOSTS = (
     "api.deepseek.com",
     "openrouter.ai",
@@ -154,7 +167,28 @@ def test_the_gateway_does_not_import_workshop_or_domain_policy() -> None:
     imported: set[str] = set()
     for path in (_REPO_ROOT / "aigateway").rglob("*.py"):
         imported |= _imported_modules(path)
-    assert not imported & {"workshop", "domain", "ledger", "rail", "door", "envfile", "config.env"}
+    assert not imported & {
+        "workshop",
+        "domain",
+        "ledger",
+        "rail",
+        "door",
+        "discovery",
+        "envfile",
+        "config.env",
+    }
+
+
+def test_the_gateway_has_no_discovery_platform_route() -> None:
+    routes = _REPO_ROOT / "aigateway" / "routes.py"
+    assert routes.is_file()
+    source = routes.read_text(encoding="utf-8")
+    for name in ("twitch", "kick", "helix"):
+        assert f'"{name}"' not in source
+        assert f"'{name}'" not in source
+    # youtube billed model routes may exist; discovery Data API must not.
+    assert "youtube_data" not in source
+    assert "googleapis.com/youtube" not in source
 
 
 def test_no_other_shipped_module_imports_a_vendor_sdk() -> None:
@@ -162,7 +196,7 @@ def test_no_other_shipped_module_imports_a_vendor_sdk() -> None:
     for path in _shipped_modules():
         rel = path.relative_to(_REPO_ROOT).as_posix()
         imported = _imported_modules(path)
-        banned = _AI_SDK_MODULES if rel in _UPLOAD_PUBLISHERS else (_AI_SDK_MODULES | _HTTP_CLIENT_MODULES)
+        banned = _AI_SDK_MODULES if rel in _OWN_HTTP_CLIENTS else (_AI_SDK_MODULES | _HTTP_CLIENT_MODULES)
         leaked = sorted(imported & banned)
         if leaked:
             offenders[rel] = leaked

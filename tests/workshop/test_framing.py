@@ -31,10 +31,10 @@ def _minute() -> tuple[tuple[Word, ...], Span]:
 
 def test_a_legal_nudge_snaps_to_word_boundaries() -> None:
     words, span = _minute()
-    nudged = nudge_span(span, words, 11.0, 49.0, duration_seconds=120.0)
+    nudged = nudge_span(span, words, 11.0, 59.0, duration_seconds=120.0)
     assert nudged.start == 10.0
-    assert nudged.end == 50.0
-    assert nudged.text == "w1 w2 w3 w4"
+    assert nudged.end == 60.0
+    assert nudged.text == "w1 w2 w3 w4 w5"
     assert span.start == 0.0
 
 
@@ -60,12 +60,12 @@ def test_payload_times_are_relative_to_the_clip() -> None:
     nudged = nudge_from_payload(
         span,
         words,
-        {"start": 11.0, "end": 49.0, "time": 99.0},
+        {"start": 11.0, "end": 59.0, "time": 99.0},
         duration_seconds=200.0,
     )
     assert nudged.start == 80.0
-    assert nudged.end == 120.0
-    assert nudged.text == "w1 w2 w3 w4"
+    assert nudged.end == 130.0
+    assert nudged.text == "w1 w2 w3 w4 w5"
 
 
 def test_a_payload_that_is_not_clocks_leaves_the_span() -> None:
@@ -86,7 +86,7 @@ def test_frame_clip_recuts_a_legal_nudge(tmp_path: Path, monkeypatch: pytest.Mon
     clip.path.write_bytes(b"clip")
     seen: dict[str, object] = {}
 
-    def fake_recut(media: Path, original: Clip, nudged: Span, layout=None) -> Clip:
+    def fake_recut(media: Path, original: Clip, nudged: Span) -> Clip:
         seen["media"] = media
         seen["span"] = nudged
         return Clip(start=nudged.start, end=nudged.end, text=nudged.text, path=original.path)
@@ -101,7 +101,7 @@ def test_frame_clip_recuts_a_legal_nudge(tmp_path: Path, monkeypatch: pytest.Mon
         seen["model"] = model
         seen["payload"] = payload
         seen["creds"] = creds
-        return GatewayReply(status=200, text='{"start": 11.0, "end": 49.0}')
+        return GatewayReply(status=200, text='{"start": 11.0, "end": 59.0}')
 
     monkeypatch.setattr("workshop.frame.exchange", fake_exchange)
     monkeypatch.setattr("workshop.frame._recut", fake_recut)
@@ -123,7 +123,7 @@ def test_frame_clip_recuts_a_legal_nudge(tmp_path: Path, monkeypatch: pytest.Mon
     assert payload["path"] == str(clip.path)
     assert payload["mime_type"] == "video/mp4"
     assert result.start == 10.0
-    assert result.end == 50.0
+    assert result.end == 60.0
     assert seen["media"] == media
     assert seen["span"].start == 10.0
 
@@ -162,12 +162,11 @@ def test_frame_clips_passes_neighbours(tmp_path: Path, monkeypatch: pytest.Monke
         media: Path,
         duration_seconds: float,
         others: tuple[Span, ...] = (),
-        layout=None,
         creds=None,
     ) -> Clip:
         seen.append(tuple((other.start, other.end) for other in others))
         if clip.start == 0.0:
-            return Clip(start=10.0, end=50.0, text="nudged", path=clip.path)
+            return Clip(start=10.0, end=60.0, text="nudged", path=clip.path)
         return clip
 
     monkeypatch.setattr("workshop.frame.frame_clip", fake_frame_clip)
@@ -180,6 +179,6 @@ def test_frame_clips_passes_neighbours(tmp_path: Path, monkeypatch: pytest.Monke
         duration_seconds=200.0,
         creds=FramingCredentials(gemini_api_key="test-key"),
     )
-    assert seen == [((70.0, 130.0),), ((10.0, 50.0),)]
+    assert seen == [((70.0, 130.0),), ((10.0, 60.0),)]
     assert result[0].start == 10.0
     assert result[1] is second

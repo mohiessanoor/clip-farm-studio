@@ -158,13 +158,18 @@ def test_the_next_ear_runs_after_a_named_failure(tmp_path: Path) -> None:
     def succeed(path: Path) -> str:
         return "spoken words"
 
-    text, reasons = _first_transcript(
+    text, winner, reasons, attempts = _first_transcript(
         clip,
         (
             _Ear("workers-ai whisper-large-v3-turbo", fail),
             _Ear("assemblyai universal-2", succeed),
             _Ear("deepseek", lambda path: "should not run"),
         ),
+        audio_seconds=60.0,
     )
     assert text == "spoken words"
+    assert winner == "assemblyai universal-2"
     assert reasons == ("workers-ai whisper-large-v3-turbo failed: quota",)
+    assert [row["role"] for row in attempts] == ["failure", "success"]
+    assert attempts[0]["ear"] == "workers-ai whisper-large-v3-turbo"
+    assert attempts[1]["ear"] == "assemblyai universal-2"

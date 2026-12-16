@@ -6,6 +6,7 @@ import logging
 import os
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from collections.abc import Callable
 from typing import Annotated, Literal, Union
 
 from fastapi import FastAPI
@@ -16,13 +17,12 @@ from redis import Redis
 from rq import Queue
 
 from ledger import ensure_schema
-from rail import QUEUE_NAME, SERIALIZER
+from rail import QUEUE_NAME, SERIALIZER, UPLOAD_QUEUE_NAME
+from rail.admit import JOB_TIMEOUT_SECONDS, WAITING_LIMIT
 from rail.sweep import sweep_stale_jobs
 
 logger = logging.getLogger(__name__)
 
-# RQ's default fuse is 180 seconds. A full cook outlives that.
-JOB_TIMEOUT_SECONDS = 2 * 60 * 60
 # RQ kills a cook at the fuse. A PROCESSING row older than the fuse plus grace has no worker.
 STALE_AFTER_SECONDS = JOB_TIMEOUT_SECONDS + 10 * 60
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -56,11 +56,18 @@ class UploadRequest(BaseModel):
 
 
 TERMINAL = {"COMPLETED", "FAILED"}
-WAITING_LIMIT = 5
 
 
 def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def sse_html(event: str, markup: str) -> str:
+    """SSE event whose data is HTML (for HTMX ``sse-swap``)."""
+    text = markup if markup is not None else ""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    data_lines = "\n".join(f"data: {line}" for line in normalized.split("\n"))
+    return f"event: {event}\n{data_lines}\n\n"
 
 
 def db_connection(app: FastAPI):
@@ -88,6 +95,8 @@ def create_app(
     database_url: str,
     redis_url: str | None = None,
     sweep_interval_seconds: float | None = None,
+    *,
+    sync_clip: Callable[[Path], None] | None = None,
 ) -> FastAPI:
     """One till. Postgres keeps the row. Redis gets only the id, and only after the row commits.
 
@@ -95,6 +104,8 @@ def create_app(
     """
     from door.health import mount_health
     from door.jobs import mount_jobs
+    from door.page import mount_page
+    from door.search import mount_search
     from door.uploads import mount_uploads
 
     @asynccontextmanager
@@ -117,6 +128,11 @@ def create_app(
             app.state.queue = (
                 Queue(QUEUE_NAME, connection=redis, serializer=SERIALIZER) if redis else None
             )
+            app.state.upload_queue = (
+                Queue(UPLOAD_QUEUE_NAME, connection=redis, serializer=SERIALIZER)
+                if redis
+                else None
+            )
             if sweep_interval_seconds is not None:
                 sweeper = asyncio.create_task(
                     _sweep_forever(database_url, redis_url, sweep_interval_seconds)
@@ -132,9 +148,14 @@ def create_app(
                 redis.close()
 
     app = FastAPI(lifespan=lifespan)
+    app.state.sync_clip = sync_clip
+    app.state.pending_link = None
+    app.state.file_grant = None
     mount_health(app)
     mount_jobs(app, media_root)
     mount_uploads(app)
+    mount_search(app)
+    mount_page(app)
     return app
 
 

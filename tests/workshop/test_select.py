@@ -1,5 +1,8 @@
 """The selector scores legal spans. It does not invent a start or an end."""
 
+import json
+from pathlib import Path
+
 import pytest
 
 from domain.signal import Signal, SignalKind
@@ -10,6 +13,7 @@ from workshop.select import (
     decisions_for_cut,
     select_spans,
     spans_for_cut,
+    write_decisions,
 )
 from workshop.spans import Span, legal_spans, spans_to_cut
 from workshop.transcript import Word
@@ -25,12 +29,21 @@ def _signal(
     end: float,
     score: float,
     job_id: str = "job-select-1",
+    *,
+    metadata: dict[str, object] | None = None,
 ) -> Signal:
-    return Signal(job_id=job_id, kind=kind, start=start, end=end, score=score)
+    return Signal(
+        job_id=job_id,
+        kind=kind,
+        start=start,
+        end=end,
+        score=score,
+        metadata=metadata or {},
+    )
 
 
 def test_weights_are_the_studio_policy() -> None:
-    assert tuple(WEIGHTS[kind] for kind in SignalKind) == (1.0, 1.0, 1.0)
+    assert tuple(WEIGHTS[kind] for kind in SignalKind) == (1.0, 1.0, 0.0)
 
 
 def test_a_missing_signal_kind_is_a_column_of_zeros() -> None:
@@ -51,9 +64,17 @@ def test_the_highest_dot_product_is_kept_first() -> None:
 
 def test_an_overlap_keeps_the_higher_score() -> None:
     spans = (_span(0, 60, "first"), _span(30, 90, "overlap"))
-    signals = (_signal(SignalKind.VISION, 70, 80, 1.0),)
+    signals = (_signal(SignalKind.SEMANTIC, 70, 80, 1.0),)
     chosen = select_spans(spans, signals)
     assert [span.text for span in chosen] == ["overlap"]
+
+
+def test_vision_does_not_score_a_highlight() -> None:
+    spans = (_span(0, 60, "first"), _span(30, 90, "overlap"))
+    signals = (_signal(SignalKind.VISION, 70, 80, 1.0),)
+    decisions = decisions_for_cut(spans, signals)
+    assert all(decision.chooser is Chooser.EVEN for decision in decisions)
+    assert all(decision.score == 0.0 for decision in decisions)
 
 
 def test_a_tied_overlap_keeps_the_earlier_start() -> None:
@@ -131,6 +152,50 @@ def test_signals_trace_the_selector_score() -> None:
     assert snapshot["text"] == "later"
     assert snapshot["cells"] == {"semantic": 0.9, "chat": 0.8, "vision": 0.0}
     assert snapshot["score"] == pytest.approx(1.7)
+    assert snapshot["reason"] == ""
+
+
+def test_the_strongest_semantic_reason_rides_on_the_decision() -> None:
+    spans = (_span(0, 60, "early"), _span(60, 120, "later"))
+    signals = (
+        _signal(
+            SignalKind.SEMANTIC,
+            60,
+            80,
+            0.9,
+            metadata={"passage": "later", "reason": "Clear punchline."},
+        ),
+        _signal(
+            SignalKind.SEMANTIC,
+            65,
+            75,
+            0.4,
+            metadata={"passage": "weak", "reason": "Weaker hit."},
+        ),
+    )
+    decisions = decisions_for_cut(spans, signals)
+    assert decisions[0].span.text == "later"
+    assert decisions[0].reason == "Clear punchline."
+    assert decision_snapshot(decisions[0])["reason"] == "Clear punchline."
+
+
+def test_write_decisions_puts_reason_on_the_eval_tray(tmp_path: Path) -> None:
+    spans = (_span(0, 60, "early"),)
+    signals = (
+        _signal(
+            SignalKind.SEMANTIC,
+            0,
+            10,
+            1.0,
+            metadata={"reason": "Standalone joke."},
+        ),
+    )
+    decisions = decisions_for_cut(spans, signals)
+    path = write_decisions(decisions, tmp_path)
+    assert path.name == "decisions.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload[0]["reason"] == "Standalone joke."
+    assert payload[0]["score"] == pytest.approx(1.0)
 
 
 def test_signals_that_miss_every_window_keep_even_spacing() -> None:
@@ -143,6 +208,6 @@ def test_signals_that_miss_every_window_keep_even_spacing() -> None:
 
 def test_an_overlap_loser_is_absent_from_the_trace() -> None:
     spans = (_span(0, 60, "first"), _span(30, 90, "overlap"))
-    signals = (_signal(SignalKind.VISION, 70, 80, 1.0),)
+    signals = (_signal(SignalKind.SEMANTIC, 70, 80, 1.0),)
     decisions = decisions_for_cut(spans, signals)
     assert [decision.span.text for decision in decisions] == ["overlap"]

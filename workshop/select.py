@@ -1,6 +1,8 @@
 """Score legal spans. Providers do not choose a start or an end here."""
 
+import json
 from collections.abc import Mapping
+from pathlib import Path
 
 from domain.decision import Chooser, Decision
 from domain.signal import Signal, SignalKind
@@ -11,10 +13,12 @@ from workshop.spans import spans_to_cut
 WEIGHTS: Mapping[SignalKind, float] = {
     SignalKind.SEMANTIC: 1.0,
     SignalKind.CHAT: 1.0,
-    SignalKind.VISION: 1.0,
+    # Vision labels kept windows after select. It does not score or veto a highlight.
+    SignalKind.VISION: 0.0,
 }
 
 _CLIP_LIMIT = 5
+_DECISIONS_NAME = "decisions.json"
 
 #frozen audit trail because these are historical facts ie immutable.
 
@@ -24,10 +28,21 @@ def decision_snapshot(decision: Decision) -> dict[str, object]:
         "start": decision.span.start,
         "end": decision.span.end,
         "text": decision.span.text,
-        "cells": {kind.value: decision.cells[kind] for kind in SignalKind},
+        "cells": {kind.value: decision.cells.get(kind, 0.0) for kind in SignalKind},
         "score": decision.score,
         "chooser": decision.chooser.value,
+        "reason": decision.reason,
     }
+
+
+def write_decisions(decisions: tuple[Decision, ...], tray: Path) -> Path:
+    """Tray file Stage 7 eval reads: kept windows, scores, and provider reasons."""
+    tray.mkdir(parents=True, exist_ok=True)
+    destination = tray / _DECISIONS_NAME
+    payload = [decision_snapshot(decision) for decision in decisions]
+    destination.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return destination
+
 
 
 def spans_for_cut(
@@ -98,7 +113,25 @@ def _decision(
         cells=cells,
         score=sum(cells[kind] * weights.get(kind, 0.0) for kind in SignalKind),
         chooser=chooser,
+        reason=_semantic_reason(span, signals),
     )
+
+
+def _semantic_reason(span: Span, signals: tuple[Signal, ...]) -> str:
+    """Why the strongest overlapping semantic passage named this window."""
+    best: Signal | None = None
+    for signal in signals:
+        if signal.kind is not SignalKind.SEMANTIC:
+            continue
+        if not _overlaps_window(span, signal.start, signal.end):
+            continue
+        if best is None or signal.score > best.score:
+            best = signal
+    if best is None:
+        return ""
+    raw = best.metadata.get("reason", "")
+    return raw.strip() if isinstance(raw, str) else ""
+
 
 
 def _score(

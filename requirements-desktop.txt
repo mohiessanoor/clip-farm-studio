@@ -1,0 +1,4 @@
+# Soft requirement: native desktop frame only (`python -m ui`).
+# Core studio (till, cook, sync, MCP) uses requirements.txt and does not need this.
+# Open the HTMX search bar in a browser at http://127.0.0.1:<port> without pywebview.
+pywebview>=5.0.0

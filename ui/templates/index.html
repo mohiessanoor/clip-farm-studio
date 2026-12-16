@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clip Farm Studio</title>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"
+    />
+    <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+    <script src="https://unpkg.com/htmx-ext-sse@2.2.3"></script>
+    <script>
+      htmx.config.responseHandling = [
+        { code: "204", swap: false },
+        { code: "[23].*", swap: true },
+        { code: "[45].*", swap: true, error: true },
+      ];
+    </script>
+    <style>
+      html,
+      body {
+        height: 100%;
+        min-height: 100%;
+      }
+      body {
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        -webkit-user-select: text;
+        user-select: text;
+      }
+      main.container {
+        position: relative;
+        width: 100%;
+        max-width: none;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+      }
+      #thread {
+        position: absolute;
+        inset: 0;
+        overflow-x: hidden;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        z-index: 1;
+      }
+      #result {
+        width: min(64rem, 92vw);
+        margin: 0 auto;
+        text-align: left;
+        white-space: pre-wrap;
+        color: #1b1f24;
+        -webkit-user-select: text;
+        user-select: text;
+      }
+      #result:not(:empty) {
+        padding: 1rem 1.25rem;
+      }
+      #result p {
+        margin: 0;
+      }
+      #result pre.inspect {
+        margin: 0;
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 0.92rem;
+        line-height: 1.45;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      #result .inspect-tool {
+        font-weight: 600;
+      }
+      #result button.copy-id {
+        font: inherit;
+        padding: 0 0.28em;
+        margin: 0;
+        border: 0;
+        border-radius: 0.25rem;
+        background: #e8eef4;
+        color: inherit;
+        cursor: pointer;
+      }
+      #result button.copy-id:focus-visible {
+        outline: 2px solid #1b1f24;
+        outline-offset: 1px;
+      }
+      #result.is-short {
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, calc(-100% - 4.75rem));
+        z-index: 4;
+        margin: 0;
+        max-height: none;
+        overflow: visible;
+      }
+      body.has-answer #result.is-short {
+        transform: translate(-50%, calc(-100% - 1.85rem));
+        transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      body.has-answer:has(#bar:focus-within) #result.is-short {
+        transform: translate(-50%, calc(-100% - 4.75rem));
+      }
+      body.has-answer #spinner {
+        transform: translate(-50%, calc(-100% - 2.25rem));
+      }
+      #result.is-long {
+        padding-top: 1.25rem;
+        padding-bottom: 48vh;
+      }
+      #spinner {
+        display: none;
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, calc(-100% - 5.5rem));
+        z-index: 5;
+        margin: 0;
+        padding: 0;
+        font-size: 0.95rem;
+        font-weight: 500;
+        letter-spacing: 0.06em;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .htmx-request #spinner,
+      #spinner.htmx-request {
+        display: inline-block;
+        animation: searching-pulse 1.35s ease-in-out infinite;
+      }
+      @keyframes searching-pulse {
+        0%,
+        100% {
+          opacity: 0.15;
+        }
+        50% {
+          opacity: 1;
+        }
+      }
+      #bar {
+        display: flex;
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%) scale(1);
+        transform-origin: center center;
+        z-index: 6;
+        width: min(64rem, 92vw);
+        gap: 0.75rem;
+        align-items: center;
+        margin: 0;
+        padding: 0;
+        transition:
+          transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+          width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #bar:focus-within {
+        transform: translate(-50%, -50%) scale(1.05);
+      }
+      #bar.has-answer {
+        width: min(26rem, 68vw);
+      }
+      #bar.has-answer:focus-within {
+        width: min(64rem, 92vw);
+        transform: translate(-50%, -50%) scale(1.05);
+      }
+      #bar.has-answer input[name="q"] {
+        height: 2rem;
+        min-height: 2rem;
+        font-size: 0.85rem;
+        padding: 0.15rem 0.9rem;
+        --pico-form-element-min-height: 2rem;
+        --pico-form-element-spacing-vertical: 0.15rem;
+        --pico-form-element-spacing-horizontal: 0.9rem;
+      }
+      #bar.has-answer:focus-within input[name="q"],
+      #bar.has-answer input[name="q"]:focus,
+      #bar.has-answer input[name="q"]:focus-visible {
+        height: 4.5rem;
+        min-height: 4.5rem;
+        padding: 1.6rem 2rem;
+        font-size: clamp(1.85rem, 5vw, 3rem);
+        background: transparent;
+        --pico-background-color: transparent;
+        color: rgba(27, 31, 36, 0.38);
+        caret-color: #1b1f24;
+        --pico-form-element-min-height: 4.5rem;
+        --pico-form-element-spacing-vertical: 1.6rem;
+        --pico-form-element-spacing-horizontal: 2rem;
+      }
+      #bar input[name="q"] {
+        flex: 1;
+        width: 100%;
+        min-height: 4.5rem;
+        font-size: clamp(1.85rem, 5vw, 3rem);
+        line-height: 1.2;
+        padding: 1.6rem 2rem;
+        border-radius: 999px;
+        margin: 0;
+        outline: none;
+        box-shadow: none;
+        background: #fff;
+        --pico-background-color: #fff;
+        --pico-border-color: #cfd6dd;
+        --pico-form-element-border-color: #cfd6dd;
+        --pico-form-element-focus-color: #cfd6dd;
+        --pico-form-element-active-border-color: #cfd6dd;
+        transition:
+          height 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+          min-height 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+          padding 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+          font-size 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+          background-color 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+          color 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+          box-shadow 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+          border-color 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #bar input[name="q"]:focus,
+      #bar input[name="q"]:focus-visible {
+        outline: none;
+        box-shadow: none;
+        border-color: #cfd6dd;
+        --pico-border-color: #cfd6dd;
+        min-height: 5.35rem;
+        padding: 1.9rem 2.35rem;
+        font-size: clamp(2.15rem, 5.6vw, 3.45rem);
+      }
+      #bar input[name="q"]::placeholder {
+        opacity: 1;
+      }
+      #bar input[name="q"]::-webkit-input-placeholder {
+        opacity: 1;
+      }
+      #bar input[name="q"]:focus::placeholder,
+      #bar input[name="q"]:focus-visible::placeholder {
+        opacity: 0 !important;
+        color: transparent !important;
+      }
+      #bar input[name="q"]:focus::-webkit-input-placeholder,
+      #bar input[name="q"]:focus-visible::-webkit-input-placeholder {
+        opacity: 0 !important;
+        color: transparent !important;
+      }
+      #bar-menu {
+        position: fixed;
+        z-index: 20;
+        display: none;
+        min-width: 9rem;
+        padding: 0.25rem;
+        background: #fff;
+        border: 1px solid #cfd6dd;
+        border-radius: 0.6rem;
+        box-shadow: 0 6px 24px rgba(27, 31, 36, 0.18);
+      }
+      #bar-menu.open {
+        display: block;
+      }
+      #bar-menu button {
+        display: block;
+        width: 100%;
+        margin: 0;
+        padding: 0.4rem 0.8rem;
+        text-align: left;
+        font: inherit;
+        font-size: 0.95rem;
+        color: #1b1f24;
+        background: transparent;
+        border: 0;
+        border-radius: 0.4rem;
+        cursor: pointer;
+      }
+      #bar-menu button:hover,
+      #bar-menu button:focus-visible {
+        background: #e8eef4;
+        outline: none;
+      }
+      #bar-menu button:disabled {
+        color: rgba(27, 31, 36, 0.35);
+        cursor: default;
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="container">
+      <section id="thread">
+        <div id="result" aria-live="polite"></div>
+      </section>
+      <span id="spinner" aria-live="polite">searching</span>
+      <form
+        id="bar"
+        hx-post="/search"
+        hx-target="#result"
+        hx-swap="innerHTML"
+        hx-indicator="#spinner"
+      >
+        <input
+          type="text"
+          name="q"
+          aria-label="Search"
+          placeholder="Ask away"
+          required
+          autocomplete="off"
+        />
+      </form>
+      <div id="bar-menu" role="menu" aria-label="Edit">
+        <button type="button" role="menuitem" data-act="paste">Paste</button>
+        <button type="button" role="menuitem" data-act="cut">Cut</button>
+        <button type="button" role="menuitem" data-act="copy">Copy</button>
+        <button type="button" role="menuitem" data-act="all">Select all</button>
+      </div>
+    </main>
+    <script>
+      (function () {
+        var field = document.querySelector("#bar input[name='q']");
+        var bar = document.getElementById("bar");
+        var thread = document.getElementById("thread");
+        var result = document.getElementById("result");
+        var shortLimit = 160;
+        var hint = "Ask away";
+        if (field) {
+          function hideHint() {
+            field.placeholder = "";
+          }
+          field.addEventListener("pointerdown", hideHint);
+          field.addEventListener("mousedown", hideHint);
+          field.addEventListener("focus", hideHint);
+          field.addEventListener("blur", function () {
+            if (!field.value) {
+              field.placeholder = hint;
+            }
+          });
+        }
+        function clearAsked() {
+          if (!field) {
+            return;
+          }
+          field.value = "";
+          field.blur();
+          field.placeholder = hint;
+        }
+        function placeReply() {
+          if (!result) {
+            return;
+          }
+          result.classList.remove("is-short", "is-long");
+          if (!result.textContent.trim()) {
+            document.body.classList.remove("has-answer");
+            if (bar) {
+              bar.classList.remove("has-answer");
+            }
+            return;
+          }
+          document.body.classList.add("has-answer");
+          if (bar) {
+            bar.classList.add("has-answer");
+          }
+          var compact = result.scrollHeight <= shortLimit;
+          result.classList.add(compact ? "is-short" : "is-long");
+          if (thread) {
+            thread.scrollTop = 0;
+          }
+        }
+        var spinner = document.getElementById("spinner");
+        function dropSearching() {
+          if (bar) {
+            bar.classList.remove("htmx-request");
+          }
+          if (spinner) {
+            spinner.classList.remove("htmx-request");
+          }
+        }
+        // Every SSE stream the page opens is remembered here. The browser allows
+        // 6 connections per host, so idle streams left open would starve the
+        // next POST ("searching" forever). Any bar input closes them all first.
+        var openStreams = [];
+        // One board EventSource carries every open job. Replace only the card
+        // tagged with that job id; a full swap would wipe the rest of the board.
+        function demuxWatchCard(markup) {
+          if (!markup || markup.indexOf("data-job-id") === -1 || !result) {
+            return;
+          }
+          var holder = document.createElement("template");
+          holder.innerHTML = markup;
+          var incoming = holder.content.querySelector("[data-job-id]");
+          if (!incoming) {
+            return;
+          }
+          var jobId = incoming.getAttribute("data-job-id");
+          var cards = result.querySelectorAll("[data-job-id]");
+          var i;
+          for (i = 0; i < cards.length; i++) {
+            if (cards[i].getAttribute("data-job-id") === jobId) {
+              cards[i].replaceWith(incoming);
+              return;
+            }
+          }
+        }
+        if (window.htmx && typeof htmx.createEventSource === "function") {
+          var makeStream = htmx.createEventSource;
+          htmx.createEventSource = function (url) {
+            var source = makeStream(url);
+            openStreams.push(source);
+            source.addEventListener("message", function (event) {
+              demuxWatchCard(event.data);
+            });
+            return source;
+          };
+        }
+        function closeStreams() {
+          var i;
+          for (i = 0; i < openStreams.length; i++) {
+            openStreams[i].close();
+          }
+          openStreams = [];
+        }
+        function emptyResultSurface() {
+          if (!result) {
+            return;
+          }
+          closeStreams();
+          result.innerHTML = "";
+          placeReply();
+          clearAsked();
+          dropSearching();
+        }
+        // Capture before HTMX so clear never starts a request (no stuck "searching").
+        if (bar) {
+          bar.addEventListener(
+            "submit",
+            function (event) {
+              closeStreams();
+              if (!field || field.value.trim().toLowerCase() !== "clear") {
+                return;
+              }
+              event.preventDefault();
+              event.stopImmediatePropagation();
+              emptyResultSurface();
+            },
+            true
+          );
+        }
+        // Any request that fills #result (query, link, confirm, watch) frees the
+        // connections before it is sent.
+        document.body.addEventListener("htmx:beforeRequest", function (event) {
+          var target = event.detail && event.detail.target;
+          if (target === result) {
+            closeStreams();
+          }
+          if (!field || !bar || event.target !== bar) {
+            return;
+          }
+          if (field.value.trim().toLowerCase() !== "clear") {
+            return;
+          }
+          event.preventDefault();
+          emptyResultSurface();
+        });
+        document.body.addEventListener("htmx:afterRequest", dropSearching);
+        document.body.addEventListener("htmx:responseError", dropSearching);
+        document.body.addEventListener("htmx:sendError", dropSearching);
+        document.body.addEventListener("htmx:afterSwap", function (event) {
+          var target = event.detail && event.detail.target;
+          if (target !== result) {
+            return;
+          }
+          // HTMX may leave only a comment; force a truly empty surface.
+          if (!result.textContent.trim()) {
+            emptyResultSurface();
+            return;
+          }
+          placeReply();
+          clearAsked();
+          dropSearching();
+        });
+        // Right-click edit menu for the bar. The desktop frame (pywebview) turns
+        // the native menu off, so Paste would only work with Ctrl+V. A plain
+        // browser keeps its own menu: this one only opens inside the frame.
+        var menu = document.getElementById("bar-menu");
+        function closeMenu() {
+          if (menu) {
+            menu.classList.remove("open");
+          }
+        }
+        function insertAtCaret(text) {
+          if (!field || !text) {
+            return;
+          }
+          field.focus();
+          var start = field.selectionStart;
+          var end = field.selectionEnd;
+          if (typeof start !== "number") {
+            field.value += text;
+          } else {
+            field.setRangeText(text, start, end, "end");
+          }
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        function pasteFromClipboard() {
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            navigator.clipboard
+              .readText()
+              .then(insertAtCaret)
+              .catch(function () {
+                field.focus();
+                document.execCommand("paste");
+              });
+            return;
+          }
+          field.focus();
+          document.execCommand("paste");
+        }
+        function selectedInField() {
+          return field && field.selectionStart !== field.selectionEnd
+            ? field.value.slice(field.selectionStart, field.selectionEnd)
+            : "";
+        }
+        function runMenuAction(act) {
+          if (!field) {
+            return;
+          }
+          if (act === "paste") {
+            pasteFromClipboard();
+          } else if (act === "all") {
+            field.focus();
+            field.select();
+          } else {
+            var chosen = selectedInField();
+            if (chosen) {
+              copyJobId(chosen);
+              if (act === "cut") {
+                field.focus();
+                field.setRangeText("", field.selectionStart, field.selectionEnd, "end");
+                field.dispatchEvent(new Event("input", { bubbles: true }));
+              }
+            }
+          }
+        }
+        if (field && menu) {
+          field.addEventListener("contextmenu", function (event) {
+            if (!window.pywebview) {
+              return; // a normal browser keeps its native menu
+            }
+            event.preventDefault();
+            var chosen = selectedInField();
+            menu.querySelector('[data-act="cut"]').disabled = !chosen;
+            menu.querySelector('[data-act="copy"]').disabled = !chosen;
+            menu.style.left = Math.min(event.clientX, window.innerWidth - 160) + "px";
+            menu.style.top = Math.min(event.clientY, window.innerHeight - 170) + "px";
+            menu.classList.add("open");
+          });
+          menu.addEventListener("mousedown", function (event) {
+            event.preventDefault(); // keep the caret and selection in the field
+          });
+          menu.addEventListener("click", function (event) {
+            var button = event.target.closest ? event.target.closest("button") : null;
+            if (!button || button.disabled) {
+              return;
+            }
+            var act = button.getAttribute("data-act");
+            closeMenu();
+            runMenuAction(act);
+          });
+          document.addEventListener("mousedown", function (event) {
+            if (!menu.contains(event.target)) {
+              closeMenu();
+            }
+          });
+          document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape") {
+              closeMenu();
+            }
+          });
+          window.addEventListener("blur", closeMenu);
+        }
+        function copyJobId(text) {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).catch(function () {
+              copyJobIdFallback(text);
+            });
+            return;
+          }
+          copyJobIdFallback(text);
+        }
+        function copyJobIdFallback(text) {
+          var area = document.createElement("textarea");
+          area.value = text;
+          document.body.appendChild(area);
+          area.select();
+          document.execCommand("copy");
+          area.remove();
+        }
+        if (result) {
+          result.addEventListener("click", function (event) {
+            var button = event.target.closest
+              ? event.target.closest("button.copy-id")
+              : null;
+            if (!button) {
+              return;
+            }
+            var value = button.getAttribute("data-copy");
+            if (value) {
+              copyJobId(value);
+            }
+          });
+        }
+        if (bar && thread) {
+          bar.addEventListener(
+            "wheel",
+            function (event) {
+              thread.scrollTop += event.deltaY;
+            },
+            { passive: true }
+          );
+        }
+      })();
+    </script>
+  </body>
+</html>

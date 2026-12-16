@@ -1,6 +1,7 @@
 """Portion a probed file into the audio the next caller can accept."""
 
 import subprocess
+import wave
 from pathlib import Path
 
 from config.loader import safe_subprocess_env
@@ -14,6 +15,10 @@ from workshop.probe import (
     Probe,
     ProbeError,
 )
+
+# Probe duration is a label. A small shortfall is encoder / container noise. Past
+# this many seconds short of the label, the wav is a truncated acquire.
+WAV_SHORTFALL_LIMIT_SECONDS = 60.0
 
 
 def _run_ffmpeg(argv: list[str]) -> None:
@@ -59,7 +64,10 @@ def extract_audio(media_path: Path, destination_dir: Path, probe: Probe) -> Path
 
 
 def listen_windows(duration_seconds: float) -> tuple[tuple[float, float], ...]:
-    """Start and length on the wav. Each next tile starts inside the previous one."""
+    """Start and length on the wav. Each next tile starts inside the previous one.
+
+    A tail no longer than the overlap stays on the current tile. It is grout, not another hearing.
+    """
     if duration_seconds <= 0:
         return ()
     hop = LISTEN_CHUNK_SECONDS - LISTEN_OVERLAP_SECONDS
@@ -70,6 +78,9 @@ def listen_windows(duration_seconds: float) -> tuple[tuple[float, float], ...]:
         length = min(float(LISTEN_CHUNK_SECONDS), duration_seconds - origin)
         if length <= 0:
             break
+        remainder = duration_seconds - (origin + length)
+        if 0 < remainder <= LISTEN_OVERLAP_SECONDS:
+            length = duration_seconds - origin
         windows.append((origin, length))
         if origin + length >= duration_seconds:
             break
@@ -96,13 +107,34 @@ def listen_clip_argv(wav_path: Path, start: float, length: float, destination: P
     ]
 
 
+def wav_seconds(wav_path: Path) -> float:
+    """How long the extracted pcm actually is. The probe label may disagree."""
+    with wave.open(str(wav_path), "rb") as handle:
+        return handle.getnframes() / handle.getframerate()
+
+
+def refuse_truncated_wav(labeled_seconds: float, audio_seconds: float) -> None:
+    """Fail when the wav is far shorter than the probe said the show was."""
+    shortfall = labeled_seconds - audio_seconds
+    if shortfall > WAV_SHORTFALL_LIMIT_SECONDS:
+        raise ProbeError(
+            f"wav is {audio_seconds:.1f} s but probe says {labeled_seconds:.1f} s"
+        )
+
+
 def extract_listen_clips(
     wav_path: Path,
     destination_dir: Path,
     duration_seconds: float,
 ) -> list[Path]:
-    """10-minute flac slices for Gemini, with grout. One clip when the wav is shorter."""
-    windows = listen_windows(duration_seconds)
+    """10-minute flac slices for Gemini, with grout. One clip when the wav is shorter.
+
+    Windows follow the wav that was written, not the probe label. A large shortfall
+    against the label is a truncated acquire and fails before any tile is cut.
+    """
+    audio_seconds = wav_seconds(wav_path)
+    refuse_truncated_wav(duration_seconds, audio_seconds)
+    windows = listen_windows(audio_seconds)
     if not windows:
         raise ProbeError("listen clips missing")
     listen_dir = destination_dir / "listen"

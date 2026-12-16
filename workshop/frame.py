@@ -7,15 +7,12 @@ from aigateway import GatewayError, exchange
 from config.credentials import FramingCredentials
 from domain.clip import Clip
 from domain.span import Span
-from workshop.polish import overlay_hook
 from workshop.cut import CutError, _run_ffmpeg
-from workshop.layout import StackLayout
-from workshop.polish import punch_clip
-from workshop.polish import tighten_clip
+from workshop.polish import overlay_hook
 from workshop.transcript import Word
 
 FRAMING_MODEL = "gemini-2.5-flash"
-_MIN_SECONDS = 25
+_MIN_SECONDS = 50
 _MAX_SECONDS = 75
 _INSTRUCTION = (
     "Watch this clip. You may move the in-point and the out-point so a subject "
@@ -78,7 +75,6 @@ def frame_clip(
     media: Path,
     duration_seconds: float,
     others: tuple[Span, ...] = (),
-    layout: StackLayout | None = None,
     creds: FramingCredentials | None = None,
 ) -> Clip:
     """Gemini watches the file. An illegal or missing nudge leaves the original clip."""
@@ -99,7 +95,7 @@ def frame_clip(
     if nudged is span:
         return clip
     try:
-        return _recut(media, clip, nudged, layout)
+        return _recut(media, clip, nudged)
     except FramingError:
         return clip
 
@@ -110,7 +106,6 @@ def frame_clips(
     *,
     media: Path,
     duration_seconds: float,
-    layout: StackLayout | None = None,
     creds: FramingCredentials | None = None,
 ) -> tuple[Clip, ...]:
     """Watch each cut. Neighbours are the other clips, including earlier nudges."""
@@ -124,7 +119,6 @@ def frame_clips(
             media=media,
             duration_seconds=duration_seconds,
             others=others,
-            layout=layout,
             creds=creds,
         )
         framed.append(result)
@@ -169,14 +163,16 @@ def _payload_from_clip(clip: Clip, creds: FramingCredentials) -> object:
         raise FramingError(f"{FRAMING_MODEL} failed: did not return JSON") from exc
 
 
-def _recut(media: Path, clip: Clip, span: Span, layout: StackLayout | None = None) -> Clip:
+def _recut(
+    media: Path,
+    clip: Clip,
+    span: Span,
+) -> Clip:
     try:
-        _run_ffmpeg(media, span, clip.path, layout)
+        _run_ffmpeg(media, span, clip.path)
     except CutError as exc:
         raise FramingError(str(exc)) from exc
-    tighten_clip(clip.path)
     overlay_hook(clip.path, span.text)
-    punch_clip(clip.path)
     return Clip(start=span.start, end=span.end, text=span.text, path=clip.path)
 
 

@@ -25,9 +25,9 @@ def save_decisions(
         conn.execute(
             """
             INSERT INTO decisions (
-                job_id, position, start_seconds, end_seconds, passage, score, chooser, cells_json
+                job_id, position, start_seconds, end_seconds, passage, score, chooser, cells_json, reason
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 job_id,
@@ -38,6 +38,7 @@ def save_decisions(
                 decision.score,
                 decision.chooser.value,
                 json.dumps({kind.value: decision.cells[kind] for kind in SignalKind}),
+                decision.reason,
             ),
         )
     conn.commit()
@@ -46,7 +47,7 @@ def save_decisions(
 def fetch_decisions(conn: Connection, job_id: str) -> tuple[Decision, ...]:
     rows = conn.execute(
         """
-        SELECT start_seconds, end_seconds, passage, score, chooser, cells_json
+        SELECT start_seconds, end_seconds, passage, score, chooser, cells_json, reason
         FROM decisions
         WHERE job_id = %s
         ORDER BY position
@@ -63,6 +64,7 @@ def fetch_decisions(conn: Connection, job_id: str) -> tuple[Decision, ...]:
             cells=_cells(row["cells_json"]),
             score=row["score"],
             chooser=Chooser(row["chooser"]),
+            reason=row["reason"] or "",
         )
         for row in rows
     )

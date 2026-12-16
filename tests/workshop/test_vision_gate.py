@@ -46,7 +46,7 @@ def _scan_every_half_second(monkeypatch: pytest.MonkeyPatch, duration: float) ->
     times = [index * _STEP for index in range(count)]
     monkeypatch.setattr(
         "workshop.vision._scan",
-        lambda _media, _duration: (
+        lambda _media, _duration, _windows=(): (
             {"detections": [{"time": moment} for moment in times]},
             tuple(_frame_for(moment) for moment in times),
         ),
@@ -68,7 +68,9 @@ def test_a_four_hour_log_posts_at_most_forty_times_fifteen_seconds_apart(
         return _Reply()
 
     monkeypatch.setattr("aigateway.routes.httpx.request", fake_request)
-    signals = vision_from_media("job-gate", media, duration, _CREDS)
+    signals = vision_from_media(
+        "job-gate", media, duration, _CREDS, windows=((0.0, duration),)
+    )
 
     assert 0 < len(posted) <= 40
     assert all(later - earlier >= 15.0 for earlier, later in zip(posted, posted[1:]))
@@ -95,7 +97,7 @@ def test_a_failed_post_is_not_retried_and_does_not_spend_the_cap_twice(
     times = [0.0, 20.0, 40.0]
     monkeypatch.setattr(
         "workshop.vision._scan",
-        lambda _media, _duration: (
+        lambda _media, _duration, _windows=(): (
             {"detections": [{"time": moment} for moment in times]},
             tuple(_frame_for(moment) for moment in times),
         ),
@@ -108,7 +110,9 @@ def test_a_failed_post_is_not_retried_and_does_not_spend_the_cap_twice(
         return _Reply(status_code=429) if moment == 20.0 else _Reply()
 
     monkeypatch.setattr("aigateway.routes.httpx.request", fake_request)
-    signals = vision_from_media("job-gate", media, 60.0, _CREDS)
+    signals = vision_from_media(
+        "job-gate", media, 60.0, _CREDS, windows=((0.0, 60.0),)
+    )
 
     assert posted == [0.0, 20.0, 40.0]
     assert [signal.start for signal in signals] == times
@@ -125,7 +129,7 @@ def test_without_a_qwen_credential_nothing_is_posted_and_every_clock_is_kept(
         "aigateway.routes.httpx.request",
         lambda *_a, **_k: pytest.fail("no credential means no POST"),
     )
-    signals = vision_from_media("job-gate", media, 120.0, None)
+    signals = vision_from_media("job-gate", media, 120.0, None, windows=((0.0, 120.0),))
 
     assert [signal.start for signal in signals] == times
     assert all(signal.metadata == {} for signal in signals)
@@ -139,7 +143,7 @@ def test_a_log_that_needs_no_thinning_posts_every_hit_once(
     times = [0.0, 15.0, 30.0, 45.0, 60.0]
     monkeypatch.setattr(
         "workshop.vision._scan",
-        lambda _media, _duration: (
+        lambda _media, _duration, _windows=(): (
             {"detections": [{"time": moment} for moment in times]},
             tuple(_frame_for(moment) for moment in times),
         ),
@@ -151,16 +155,18 @@ def test_a_log_that_needs_no_thinning_posts_every_hit_once(
         return _Reply()
 
     monkeypatch.setattr("aigateway.routes.httpx.request", fake_request)
-    signals = vision_from_media("job-gate", media, 90.0, _CREDS)
+    signals = vision_from_media(
+        "job-gate", media, 90.0, _CREDS, windows=((0.0, 90.0),)
+    )
 
     assert posted == times
     assert all(signal.metadata.get("label") == "named" for signal in signals)
 
 
-def test_the_yolo_scan_has_no_frame_cap(
+def test_the_yolo_scan_has_no_frame_cap_inside_a_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The gate thins the billed names. It must not thin the 2 FPS sampler."""
+    """The gate thins the billed names. It must not thin the 2 FPS sampler inside a window."""
     media = tmp_path / "source.mp4"
     media.write_bytes(b"clip")
     sampled: list[float] = []
@@ -170,7 +176,7 @@ def test_the_yolo_scan_has_no_frame_cap(
         return b"jpeg"
 
     monkeypatch.setattr("workshop.vision._detection_frame", every_frame_hits)
-    payload = vision_detections(media, 600.0)
+    payload = vision_detections(media, 600.0, windows=((0.0, 600.0),))
 
     assert len(sampled) == 1200
     assert sampled[:3] == [0.0, 0.5, 1.0]

@@ -68,16 +68,83 @@ def _cue(chunk: list[Word]) -> Cue:
     return Cue(start=start, end=end, text=text)
 
 
-def write_srt(transcript: Transcript, destination_dir: Path) -> Path:
-    destination = destination_dir / "captions.srt"
+def cues_for_clip(words: tuple[Word, ...], start: float, end: float) -> list[Cue]:
+    """Words inside the span, on the clip clock. The clip's first frame is zero."""
+    shifted = tuple(
+        Word(start=word.start - start, end=word.end - start, text=word.text)
+        for word in words
+        if word.start >= start and word.end <= end and word.end > word.start
+    )
+    return cues_from_words(shifted)
+
+
+def write_cues(cues: list[Cue], destination: Path) -> Path:
     lines: list[str] = []
-    for index, cue in enumerate(cues_from_words(transcript.words), start=1):
+    for index, cue in enumerate(cues, start=1):
         lines.append(str(index))
         lines.append(f"{srt_timestamp(cue.start)} --> {srt_timestamp(cue.end)}")
         lines.append(cue.text)
         lines.append("")
     destination.write_text("\n".join(lines), encoding="utf-8")
     return destination
+
+
+def write_srt(transcript: Transcript, destination_dir: Path) -> Path:
+    return write_cues(cues_from_words(transcript.words), destination_dir / "captions.srt")
+
+
+# Alignment 5 is the middle of the frame. The hook banner stays at the top.
+_CENTER = (
+    "Alignment=5,Fontsize=42,PrimaryColour=&H00FFFFFF&,"
+    "OutlineColour=&H00000000&,BorderStyle=1,Outline=3,Shadow=0"
+)
+
+
+def center_filter(srt: Path) -> str:
+    escaped = str(srt).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
+    return f"subtitles='{escaped}':force_style='{_CENTER}'"
+
+
+def burn_centered(video: Path, words: tuple[Word, ...], start: float, end: float) -> None:
+    """Burn this span's words in the middle. Leave the file when the paint fails."""
+    if not video.is_file():
+        return
+    cues = cues_for_clip(words, start, end)
+    if not cues:
+        return
+    srt = video.with_suffix(".srt")
+    write_cues(cues, srt)
+    painted = video.with_name(f"{video.stem}.caption{video.suffix}")
+    completed = subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(video),
+            "-vf",
+            center_filter(srt),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(painted),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=safe_subprocess_env(),
+    )
+    if completed.returncode != 0 or not painted.is_file():
+        if painted.is_file():
+            painted.unlink()
+        return
+    painted.replace(video)
 
 
 def burn_captions(video_path: Path, transcript: Transcript, destination_dir: Path) -> Path:

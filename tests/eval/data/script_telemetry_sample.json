@@ -1,0 +1,71 @@
+{
+  "kind": "script_telemetry",
+  "tiles": [
+    {
+      "clip": "clip_000.flac",
+      "winner": "assemblyai universal-2",
+      "model": "universal-2",
+      "audio_seconds": 60.0,
+      "fallback": [
+        "workers-ai whisper-large-v3-turbo: HTTP 429 rate limited",
+        "gemini-2.5-flash: HTTP 503 upstream unavailable"
+      ]
+    }
+  ],
+  "attempts": [
+    {
+      "clip": "clip_000.flac",
+      "ear": "workers-ai whisper-large-v3-turbo",
+      "model": "@cf/openai/whisper-large-v3-turbo",
+      "role": "failure",
+      "detail": "HTTP 429 rate limited",
+      "http_status": 429,
+      "api_calls": 4,
+      "rate_limited_calls": 4,
+      "audio_seconds": 60.0,
+      "billed_unit": "neurons",
+      "billed_amount": 46.633,
+      "estimated_cost_usd": 0.0
+    },
+    {
+      "clip": "clip_000.flac",
+      "ear": "gemini-2.5-flash",
+      "model": "gemini-2.5-flash",
+      "role": "failure",
+      "detail": "HTTP 503 upstream unavailable",
+      "http_status": 503,
+      "api_calls": 1,
+      "rate_limited_calls": 0,
+      "audio_seconds": 60.0,
+      "billed_unit": null,
+      "billed_amount": null,
+      "estimated_cost_usd": null
+    },
+    {
+      "clip": "clip_000.flac",
+      "ear": "assemblyai universal-2",
+      "model": "universal-2",
+      "role": "success",
+      "detail": "returned words",
+      "http_status": 200,
+      "api_calls": 1,
+      "rate_limited_calls": 0,
+      "audio_seconds": 60.0,
+      "billed_unit": "audio_seconds",
+      "billed_amount": 60.0,
+      "estimated_cost_usd": 0.0025
+    }
+  ],
+  "summary": {
+    "api_calls": 6,
+    "rate_limited_calls": 4,
+    "success_ears": {
+      "assemblyai universal-2": 1
+    },
+    "failure_ears": {
+      "workers-ai whisper-large-v3-turbo": 1,
+      "gemini-2.5-flash": 1
+    },
+    "estimated_cost_usd": 0.0025
+  }
+}

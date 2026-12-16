@@ -1,0 +1,250 @@
+# Behavioural governance for clip-farm-studio.
+# FRs are externally observable behaviours from SPEC.md (Discovery, shelf, retention).
+# checked_by / forbidden_by list pytest node id suffixes: path::test_name
+
+functional_requirements:
+  FR-001:
+    behaviour: "A look seats at most three worthy live candidates and three worthy VODs."
+    checked_by:
+      - tests/discovery/test_seats.py::test_the_three_busiest_of_each_kind_take_the_seats
+      - tests/corpus/test_replay.py::test_replay_seat_allocation
+  FR-002:
+    behaviour: "Within one kind, one platform holds at most two of the three seats."
+    checked_by:
+      - tests/discovery/test_seats.py::test_a_platform_holds_at_most_two_seats_in_a_kind
+      - tests/corpus/test_replay.py::test_replay_seat_allocation
+  FR-003:
+    behaviour: "One channel takes at most one seat in a look."
+    checked_by:
+      - tests/discovery/test_seats.py::test_one_channel_takes_at_most_one_seat
+  FR-004:
+    behaviour: "A show already admitted inside the search horizon does not take a seat."
+    checked_by:
+      - tests/discovery/test_seats.py::test_a_show_already_on_the_book_does_not_take_a_seat
+  FR-005:
+    behaviour: "A passed candidate does not take a seat."
+    checked_by:
+      - tests/discovery/test_seats.py::test_the_three_busiest_of_each_kind_take_the_seats
+  FR-006:
+    behaviour: "Live seats rank by concurrent viewers; VOD seats rank by views per hour of age."
+    checked_by:
+      - tests/discovery/test_seats.py::test_a_faster_young_vod_beats_a_slower_old_one
+      - tests/domain/test_candidate.py::test_a_vod_ranks_by_views_per_hour_of_age
+  FR-007:
+    behaviour: "Worthy requires viewer count at least 50, an English language declaration, and no religious-without-entertainment title or creator."
+    checked_by:
+      - tests/discovery/test_evaluate.py::test_the_viewer_floor_is_the_evidence
+      - tests/discovery/test_evaluate.py::test_a_declared_english_tag_is_required
+      - tests/discovery/test_evaluate.py::test_a_religious_title_is_passed
+      - tests/discovery/test_evaluate.py::test_religious_linked_to_entertainment_stays_worthy
+  FR-008:
+    behaviour: "Only a worthy candidate may be admitted; a title alone does not create a job."
+    checked_by:
+      - tests/discovery/test_evaluate.py::test_a_title_alone_is_not_worth_a_job
+      - tests/discovery/test_poll.py::test_a_busy_stream_is_admitted_and_a_quiet_one_is_passed
+      - tests/corpus/test_replay.py::test_replay_candidate_admission
+  FR-009:
+    behaviour: "A seventh waiting job is not admitted; the waiting limit is six."
+    checked_by:
+      - tests/discovery/test_poll.py::test_a_full_queue_leaves_the_candidate_worthy
+  FR-010:
+    behaviour: "A discovered cook that fails with a reason is replaced by the next same-kind spare under show and platform-cap rules."
+    checked_by:
+      - tests/discovery/test_poll.py::test_a_failed_stream_with_a_reason_seats_the_fuller_spare
+      - tests/discovery/test_poll.py::test_a_failed_stream_is_not_replaced_by_the_same_match
+      - tests/corpus/test_replay.py::test_replay_failed_stream_replacement
+  FR-011:
+    behaviour: "A live failure is replaced only by a live spare; a VOD failure is replaced only by a VOD spare."
+    checked_by:
+      - tests/discovery/test_poll.py::test_a_failed_vod_is_replaced_by_a_vod
+  FR-012:
+    behaviour: "Shelf ranking publishes at most five stream-winners."
+    checked_by:
+      - tests/domain/test_shelf.py::test_the_top_five_go_up_and_today_fills_the_rest_of_the_ten
+      - tests/corpus/test_replay.py::test_replay_shelf_ranking
+  FR-013:
+    behaviour: "At most ten stream-winners stay on the shelf; today's leftovers of those ten may carry one night."
+    checked_by:
+      - tests/domain/test_shelf.py::test_the_top_five_go_up_and_today_fills_the_rest_of_the_ten
+  FR-014:
+    behaviour: "At most one clip per stream enters shelf ranking; only the highest score for that stream may go up."
+    checked_by:
+      - tests/domain/test_shelf.py::test_only_the_best_clip_per_stream_may_go_up
+      - tests/corpus/test_replay.py::test_replay_one_clip_per_stream
+  FR-015:
+    behaviour: "A held clip that misses the publish five is removed, not carried again."
+    checked_by:
+      - tests/domain/test_shelf.py::test_a_held_clip_that_misses_the_five_is_removed
+  FR-016:
+    behaviour: "Unsuccessful clips stay on the laptop for three review days and are never uploaded."
+    checked_by:
+      - tests/domain/test_library.py::test_review_hold_is_three_days
+      - tests/discovery/test_boundaries.py::test_arrange_shelf_does_not_upload_or_touch_disk
+  FR-017:
+    behaviour: "A failed platform list is skipped; the other lists in the look are still judged."
+    checked_by:
+      - tests/discovery/test_poll.py::test_a_dead_list_does_not_drop_the_other_platforms
+  FR-018:
+    behaviour: "python -m discovery once runs one look and exits; discovery without once does not look."
+    checked_by:
+      - tests/discovery/test_main.py::test_once_looks_one_time_and_does_not_sleep
+      - tests/discovery/test_main.py::test_autonomous_off_returns_without_a_credential_or_a_look
+      - tests/discovery/test_cadence.py::test_autonomous_off_does_not_look
+  FR-OPENCLAW-WATCH-BOARD-01:
+    behaviour: "Bare watch/follow paints every open job and attaches exactly one sse-connect to GET /watch/events?ids= in paint order."
+    checked_by:
+      - tests/door/test_watch_board.py::test_bare_watch_two_open_jobs_uses_single_board_sse
+      - tests/door/test_search.py::test_bare_watch_shows_sse_for_all_open_jobs
+  FR-OPENCLAW-WATCH-BOARD-02:
+    behaviour: "Board SSE sends tagged watch_stream_html for one job on event name message; the page demuxes by job id."
+    checked_by:
+      - tests/door/test_watch_board.py::test_board_sse_streams_single_card_updates_and_ends_when_all_terminal
+      - tests/door/test_watch_board.py::test_index_demuxes_board_sse_messages_by_job_id
+  FR-OPENCLAW-SEARCH-01:
+    behaviour: "QUERY is two-step local Qwen (route → allowlisted MCP → narrate); primary UI is grounded prose not inspect JSON; intent doors stay LINK/FILE/WATCH/QUERY keyword-only; no OpenRouter/aigateway."
+    checked_by:
+      - tests/ui/test_openclaw_qwen_search.py::test_fr_openclaw_search_01_qwen_resolves_nl_query_via_local_qwen_with_bounds
+      - tests/ui/test_openclaw_qwen_search.py::test_fr_openclaw_search_01_intent_doors_remain_closed_four_intents
+      - tests/ui/test_openclaw_qwen_search.py::test_inv_openclaw_search_boundary_query_requires_no_openrouter_key
+      - tests/ui/test_openclaw_qwen_prose.py::test_fr_openclaw_search_01_cost_query_returns_grounded_prose_not_inspect_pre
+  FR-OPENCLAW-SEARCH-02:
+    behaviour: "Route/tool/narrate output is sanitized before UI render; malformed route output falls back without raw HTML/XSS; narrate prose is HTML-escaped."
+    checked_by:
+      - tests/ui/test_openclaw_qwen_search.py::test_fr_openclaw_search_02_malformed_model_output_triggers_structured_fallback
+      - tests/ui/test_openclaw_qwen_search.py::test_fr_openclaw_search_02_xss_in_model_or_tool_output_is_escaped
+      - tests/ui/test_openclaw_qwen_prose.py::test_fr_openclaw_search_02_xss_in_narrate_prose_is_escaped
+  FR-OPENCLAW-SEARCH-03:
+    behaviour: "Narrate prompt grounds on the operator question plus MCP inspect payload; model must not invent facts absent from those records."
+    checked_by:
+      - tests/ui/test_openclaw_qwen_prose.py::test_fr_openclaw_search_03_eval_query_narrate_prompt_grounds_on_question_and_records
+  FR-OPENCLAW-SEARCH-04:
+    behaviour: "Empty MCP result set returns deterministic No matching records found. and skips the narrate Qwen call."
+    checked_by:
+      - tests/ui/test_openclaw_qwen_prose.py::test_fr_openclaw_search_04_empty_mcp_records_returns_nothing_found_and_skips_narrate
+      - tests/ui/test_openclaw_qwen_prose.py::test_fr_openclaw_search_04_keyword_fallback_empty_mcp_returns_nothing_found_without_narrate
+  FR-OPENCLAW-SEARCH-05:
+    behaviour: "Both route and narrate local Qwen calls use enable_thinking=False and tight max_tokens/timeout (route ≤256 / narrate ≤120 / ≤12s)."
+    checked_by:
+      - tests/ui/test_openclaw_qwen_prose.py::test_fr_openclaw_search_05_both_route_and_narrate_enforce_thinking_off_and_tight_bounds
+  FR-LISTING-DESC-01:
+    behaviour: "Successful clips may rewrite description via injected local Qwen using raw transcript + decision_reason (not topic tokens); at most 5 Qwen calls per batch."
+    checked_by:
+      - tests/listing/test_listing_qwen_description.py::test_fr_listing_desc_01_and_02_passes_transcript_reason_and_exact_inference_constraints
+      - tests/listing/test_listing_qwen_description.py::test_fr_listing_desc_01_batch_caps_qwen_invocations_at_five_per_batch
+  FR-LISTING-DESC-02:
+    behaviour: "Local Qwen listing rewrite uses enable_thinking=False, temperature=0.3, max_tokens=80, timeout=15s."
+    checked_by:
+      - tests/listing/test_listing_qwen_description.py::test_fr_listing_desc_01_and_02_passes_transcript_reason_and_exact_inference_constraints
+  FR-LISTING-DESC-03:
+    behaviour: "Listing description sanitizer strips markdown/hashtags/emojis/newlines/quotes/meta-openers and enforces 1–2 sentences under 220 characters."
+    checked_by:
+      - tests/listing/test_listing_qwen_description.py::test_fr_listing_desc_03_sanitizer_strips_forbidden_formatting_and_meta_openers
+      - tests/listing/test_listing_qwen_description.py::test_fr_listing_desc_03_sanitizer_enforces_max_two_sentences_and_under_220_chars
+
+invariants:
+  INV-001:
+    rule: "Candidate workflow states never reuse job status words."
+    checked_by:
+      - tests/domain/test_candidate.py::test_candidate_states_are_not_job_states
+  INV-002:
+    rule: "An admitted candidate always names its job id."
+    checked_by:
+      - tests/domain/test_candidate.py::test_an_admitted_candidate_names_its_job
+  INV-003:
+    rule: "Live seat capacity is three and VOD seat capacity is three."
+    checked_by:
+      - tests/discovery/test_seats.py::test_the_three_busiest_of_each_kind_take_the_seats
+  INV-004:
+    rule: "Waiting job limit is six (three live and three VOD)."
+    checked_by:
+      - tests/discovery/test_poll.py::test_a_full_queue_leaves_the_candidate_worthy
+  INV-005:
+    rule: "Unsuccessful library review hold is three days."
+    checked_by:
+      - tests/domain/test_library.py::test_review_hold_is_three_days
+  INV-006:
+    rule: "Shelf publish count is five and keep count is ten."
+    checked_by:
+      - tests/domain/test_shelf.py::test_the_top_five_go_up_and_today_fills_the_rest_of_the_ten
+  INV-OPENCLAW-WATCH-BOARD-01:
+    rule: "One bare-watch board holds one browser SSE connection and one Redis pub/sub waiter. Seven open jobs must not open seven /jobs/{id}/events streams."
+    checked_by:
+      - tests/door/test_watch_board.py::test_bare_watch_seven_open_jobs_holds_only_one_board_sse
+      - tests/door/test_watch_board.py::test_board_sse_ends_immediately_when_all_listed_jobs_are_terminal
+  INV-OPENCLAW-WATCH-SINGLE-01:
+    rule: "watch job <id> and follow with a job id still attach sse-connect=/jobs/{id}/events and do not use the board door."
+    checked_by:
+      - tests/door/test_watch_board.py::test_single_job_watch_stays_on_per_job_sse_not_board_door
+      - tests/ui/test_openclaw.py::test_watch_returns_sse_handle_for_job_id
+  INV-OPENCLAW-SEARCH-FALLBACK-01:
+    rule: "Local Qwen timeout, connection error, empty reply, or other transport failure never hangs or crashes OpenClaw; keyword fallback or deterministic refusal runs and logs fallback_used: true."
+    checked_by:
+      - tests/ui/test_openclaw_qwen_search.py::test_inv_openclaw_search_fallback_01_falls_back_to_keyword_route_and_logs
+      - tests/ui/test_openclaw_qwen_search.py::test_inv_openclaw_search_fallback_01_empty_local_reply_falls_back_to_keyword_route_and_logs
+      - tests/ui/test_openclaw_qwen_search.py::test_inv_openclaw_search_fallback_01_unroutable_error_returns_deterministic_refusal
+  INV-OPENCLAW-PROSE-FALLBACK-01:
+    rule: "If narrate times out, errors, returns empty, or returns tool-shaped JSON after MCP already returned records, fall back to inspect HTML and log prose_fallback; never refuse."
+    checked_by:
+      - tests/ui/test_openclaw_qwen_prose.py::test_inv_openclaw_prose_fallback_01_narrate_error_falls_back_to_inspect_html_and_logs
+      - tests/ui/test_openclaw_qwen_prose.py::test_inv_openclaw_prose_fallback_01_empty_narrate_reply_falls_back_to_inspect_html
+  INV-OPENCLAW-REFUSAL-SCOPE-01:
+    rule: "One-sentence UNANSWERABLE_QUERY refusal is only when no inspect tool ran (unroutable); not used when MCP returned records."
+    checked_by:
+      - tests/ui/test_openclaw_qwen_prose.py::test_inv_openclaw_refusal_scope_01_unroutable_query_refuses_without_mcp_or_narrate
+  INV-TILL-NO-AIGATEWAY:
+    rule: "Till and door (including search_policy) never import aigateway; QUERY uses local_qwen; ui never imports aigateway."
+    checked_by:
+      - tests/door/test_query_aigateway_carveout.py::test_boundaries_yaml_records_query_to_local_qwen_carveout_and_bans_aigateway
+      - tests/door/test_query_aigateway_carveout.py::test_door_including_search_policy_must_not_import_aigateway
+      - tests/ui/test_boundaries.py::test_ui_does_not_import_aigateway_or_cloud_llm_sdks
+      - tests/door/test_architecture.py::test_the_api_process_does_not_load_a_cooking_module
+  INV-LISTING-FALLBACK-01:
+    rule: "Local Qwen listing timeout, connection error, or empty/unusable output falls back to spoken+footer, records fallback_used, and still writes listing.json."
+    checked_by:
+      - tests/listing/test_listing_qwen_description.py::test_inv_listing_fallback_01_fails_open_to_local_builder_and_logs_telemetry
+  INV-LISTING-BOUNDARY:
+    rule: "Listing never imports aigateway; description rewrite uses injected local_qwen only; unsuccessful clips get zero Qwen calls and zero listings."
+    checked_by:
+      - tests/listing/test_boundaries.py::test_listing_does_not_import_aigateway
+      - tests/listing/test_listing_qwen_description.py::test_boundaries_yaml_records_listing_local_qwen_carve_out_and_bans_aigateway
+      - tests/listing/test_listing_qwen_description.py::test_unsuccessful_clips_trigger_zero_qwen_calls_and_zero_listings
+
+impossible_states:
+  IMP-001:
+    state: "A candidate whose state is a job word (pending, processing, completed, or failed)."
+    forbidden_by:
+      - tests/domain/test_candidate.py::test_candidate_states_are_not_job_states
+  IMP-002:
+    state: "An admitted candidate with no job id."
+    forbidden_by:
+      - tests/domain/test_candidate.py::test_an_admitted_candidate_names_its_job
+  IMP-003:
+    state: "Three seats held by one platform inside one kind in a single look."
+    forbidden_by:
+      - tests/discovery/test_seats.py::test_a_platform_holds_at_most_two_seats_in_a_kind
+      - tests/corpus/test_replay.py::test_replay_seat_allocation
+  IMP-004:
+    state: "Two seats for the same channel in one look."
+    forbidden_by:
+      - tests/discovery/test_seats.py::test_one_channel_takes_at_most_one_seat
+  IMP-005:
+    state: "Two URLs of the same show both seated in one look."
+    forbidden_by:
+      - tests/discovery/test_seats.py::test_the_same_match_on_two_platforms_takes_one_seat
+  IMP-006:
+    state: "A second clip from the same stream in the publish set."
+    forbidden_by:
+      - tests/domain/test_shelf.py::test_only_the_best_clip_per_stream_may_go_up
+      - tests/corpus/test_replay.py::test_replay_one_clip_per_stream
+  IMP-007:
+    state: "A held clip carried overnight after missing the publish five."
+    forbidden_by:
+      - tests/domain/test_shelf.py::test_a_held_clip_that_misses_the_five_is_removed
+  IMP-008:
+    state: "A VOD spare admitted to replace a live cook failure (or the reverse)."
+    forbidden_by:
+      - tests/discovery/test_poll.py::test_a_failed_vod_is_replaced_by_a_vod
+  IMP-009:
+    state: "A seventh job waiting in the queue after admission."
+    forbidden_by:
+      - tests/discovery/test_poll.py::test_a_full_queue_leaves_the_candidate_worthy

@@ -7,6 +7,7 @@ import pytest
 from aigateway import GatewayError, GatewayReply
 from config.credentials import VisionCredentials
 from domain.signal import SignalKind
+from workshop.yolo import YoloError
 from workshop.vision import (
     VISION_MODEL,
     VisionError,
@@ -121,6 +122,41 @@ def test_a_yolo_clock_on_the_frame_is_discarded(
     assert payload == {"detections": [{"time": 0.0}, {"time": 0.5}]}
 
 
+def test_a_sample_with_no_picture_keeps_the_hits_around_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The instant past the last picture is a miss. It does not discard the scan."""
+    media = tmp_path / "source.mp4"
+    media.write_bytes(b"clip")
+
+    def fake_hit(_media: Path, moment: float) -> bytes | None:
+        if moment == 0.5:
+            raise YoloError(
+                "Nothing was written into output file, because at least one of its streams received no packets.\nConversion failed!"
+            )
+        return b"jpeg"
+
+    monkeypatch.setattr("workshop.vision._detection_frame", fake_hit)
+    payload = vision_detections(media, 1.5)
+    assert payload == {"detections": [{"time": 0.0}, {"time": 1.0}]}
+
+
+def test_a_broken_grab_still_refuses_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    media = tmp_path / "source.mp4"
+    media.write_bytes(b"clip")
+
+    def fake_hit(_media: Path, moment: float) -> bytes | None:
+        if moment == 0.5:
+            raise YoloError("ffmpeg failed")
+        return b"jpeg"
+
+    monkeypatch.setattr("workshop.vision._detection_frame", fake_hit)
+    with pytest.raises(VisionError, match="ffmpeg failed"):
+        vision_detections(media, 1.5)
+
+
 def test_no_hits_are_an_empty_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -211,7 +247,7 @@ def test_vision_from_media_names_hits_in_clock_order(
     media.write_bytes(b"clip")
     monkeypatch.setattr(
         "workshop.vision._scan",
-        lambda _media, _duration: (
+        lambda _media, _duration, _windows=(): (
             {"detections": [{"time": 70.0}, {"time": 90.0}]},
             (b"jpeg-70", b"jpeg-90"),
         ),
@@ -232,6 +268,7 @@ def test_vision_from_media_names_hits_in_clock_order(
         media,
         12.5,
         VisionCredentials(openrouter_api_key="test-key"),
+        windows=((0.0, 12.5),),
     )
     assert [s.start for s in signals] == [70.0, 90.0]
     assert [s.metadata["label"] for s in signals] == ["goal", "save"]
@@ -244,7 +281,7 @@ def test_a_bad_name_does_not_blank_the_other_frames(
     media.write_bytes(b"clip")
     monkeypatch.setattr(
         "workshop.vision._scan",
-        lambda _media, _duration: (
+        lambda _media, _duration, _windows=(): (
             {"detections": [{"time": 70.0}, {"time": 90.0}]},
             (b"jpeg-70", b"jpeg-90"),
         ),
@@ -265,6 +302,7 @@ def test_a_bad_name_does_not_blank_the_other_frames(
         media,
         12.5,
         VisionCredentials(openrouter_api_key="test-key"),
+        windows=((0.0, 12.5),),
     )
     assert [s.start for s in signals] == [70.0, 90.0]
     assert signals[0].metadata == {}
@@ -278,7 +316,7 @@ def test_vision_from_media_keeps_clocks_when_qwen_fails(
     media.write_bytes(b"clip")
     monkeypatch.setattr(
         "workshop.vision._scan",
-        lambda _media, _duration: ({"detections": [{"time": 70.0}]}, (b"jpeg",)),
+        lambda _media, _duration, _windows=(): ({"detections": [{"time": 70.0}]}, (b"jpeg",)),
     )
 
     def qwen_down(*_args: object, **_kwargs: object) -> GatewayReply:
@@ -290,6 +328,7 @@ def test_vision_from_media_keeps_clocks_when_qwen_fails(
         media,
         12.5,
         VisionCredentials(openrouter_api_key="test-key"),
+        windows=((0.0, 12.5),),
     )
     assert len(signals) == 1
     assert signals[0].kind is SignalKind.VISION
@@ -306,7 +345,7 @@ def test_hits_closer_than_fifteen_seconds_are_not_each_posted(
     times = [index * 0.5 for index in range(41)]
     monkeypatch.setattr(
         "workshop.vision._scan",
-        lambda _media, _duration: (
+        lambda _media, _duration, _windows=(): (
             {"detections": [{"time": moment} for moment in times]},
             tuple(b"jpeg" for _ in times),
         ),
@@ -330,6 +369,7 @@ def test_hits_closer_than_fifteen_seconds_are_not_each_posted(
         media,
         20.0,
         VisionCredentials(openrouter_api_key="test-key"),
+        windows=((0.0, 20.0),),
     )
     assert posts == 2
     assert [signal.start for signal in signals] == times
@@ -349,7 +389,7 @@ def test_qwen_posts_are_capped_at_forty_and_spread_across_the_log(
     times = [index * step for index in range(count)]
     monkeypatch.setattr(
         "workshop.vision._scan",
-        lambda _media, _duration: (
+        lambda _media, _duration, _windows=(): (
             {"detections": [{"time": moment} for moment in times]},
             tuple(b"jpeg" for _ in times),
         ),
@@ -373,6 +413,7 @@ def test_qwen_posts_are_capped_at_forty_and_spread_across_the_log(
         media,
         times[-1] + 1,
         VisionCredentials(openrouter_api_key="test-key"),
+        windows=((0.0, times[-1] + 1),),
     )
     assert posts == 40
     assert len(signals) == count
@@ -404,7 +445,7 @@ def test_qwen_spread_uses_clock_time_not_hit_index(
     times = [index * 15.0 for index in range(45)] + [3600.0, 7200.0]
     monkeypatch.setattr(
         "workshop.vision._scan",
-        lambda _media, _duration: (
+        lambda _media, _duration, _windows=(): (
             {"detections": [{"time": moment} for moment in times]},
             tuple(b"jpeg" for _ in times),
         ),
@@ -422,6 +463,7 @@ def test_qwen_spread_uses_clock_time_not_hit_index(
         media,
         7210.0,
         VisionCredentials(openrouter_api_key="test-key"),
+        windows=((0.0, 7210.0),),
     )
     named = [signal.start for signal in signals if signal.metadata.get("label") == "named"]
     assert len(named) == 40
@@ -437,3 +479,9 @@ def test_a_qwen_score_above_one_is_clamped() -> None:
         {"events": [{"text": "face", "score": 2.0}]},
     )
     assert signals[0].score == 1.0
+
+
+def test_empty_windows_skip_vision(tmp_path: Path) -> None:
+    media = tmp_path / "source.mp4"
+    media.write_bytes(b"clip")
+    assert vision_from_media("job-vision-1", media, 12.5, windows=()) == ()

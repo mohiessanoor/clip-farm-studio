@@ -1,0 +1,14 @@
+{
+  "kind": "clip_labels",
+  "fixture_id": "vertical-slice-2b708996",
+  "windows": [
+    {
+      "start": 0.0,
+      "end": 60.0
+    },
+    {
+      "start": 300.0,
+      "end": 360.0
+    }
+  ]
+}

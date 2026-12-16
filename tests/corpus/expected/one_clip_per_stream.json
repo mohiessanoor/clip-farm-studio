@@ -1,0 +1,8 @@
+{
+  "description": "One winner per stream; lower scores from the same stream are removed.",
+  "outcome": {
+    "publish": ["rage-a", "ball-a", "kick-a"],
+    "carry": [],
+    "remove": ["ball-b", "rage-b", "rage-c"]
+  }
+}

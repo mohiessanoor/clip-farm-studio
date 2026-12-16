@@ -11,18 +11,22 @@ from config.credentials import (
     ChatCredentials,
     FramingCredentials,
     InstagramCredentials,
+    KickCredentials,
     RailCredentials,
     RenderCredentials,
     ScriptCredentials,
     SemanticCredentials,
     TikTokCredentials,
+    TwitchCredentials,
     VisionCredentials,
     WorkerCredentials,
     YouTubeCredentials,
+    YouTubeDataCredentials,
 )
 from config.loader import (
     CredentialError,
     load_chat_credentials,
+    load_discovery_credentials,
     load_framing_credentials,
     load_instagram_credentials,
     load_render_credentials,
@@ -393,16 +397,20 @@ def test_safe_subprocess_env_drops_studio_secrets(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     monkeypatch.setenv("HOME", "/home/studio")
     monkeypatch.setenv("TMPDIR", "/tmp")
+    monkeypatch.setenv("USERPROFILE", r"C:\Users\studio")
+    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
     monkeypatch.setenv("GEMINI_API_KEY", "must-not-leak")
     monkeypatch.setenv("DEEPSEEK", "must-not-leak")
     monkeypatch.setenv("OPENROUTER", "must-not-leak")
     monkeypatch.setenv("YOUTUBE_REFRESH_TOKEN", "must-not-leak")
 
     env = safe_subprocess_env()
-    assert set(env).issubset({"PATH", "HOME", "TMPDIR"})
+    assert set(env).issubset({"PATH", "HOME", "TMPDIR", "USERPROFILE", "SYSTEMROOT"})
     assert env["PATH"] == "/usr/bin:/bin"
     assert env["HOME"] == "/home/studio"
     assert env["TMPDIR"] == "/tmp"
+    assert env["USERPROFILE"] == r"C:\Users\studio"
+    assert env["SYSTEMROOT"] == r"C:\Windows"
     assert "GEMINI_API_KEY" not in env
     assert "DEEPSEEK" not in env
     assert "OPENROUTER" not in env
@@ -419,9 +427,13 @@ def test_subprocesses_receive_scrubbed_env(
         env = kwargs.get("env")
         assert isinstance(env, dict)
         captured_envs.append(env)
-        (tmp_path / "source.mp4").write_bytes(b"clip")
+        if args[0] == "streamlink" and "--stream-url" in args:
+            return subprocess.CompletedProcess(args, 0, "https://example.test/live.m3u8", "")
+        written = args[args.index("-o") + 1] if args[0] == "streamlink" else args[-1]
+        Path(written).write_bytes(b"clip")
         return subprocess.CompletedProcess(args, 0, "", "")
 
+    monkeypatch.setattr("workshop.acquire.require_english_speech", lambda *_a, **_k: None)
     monkeypatch.setattr("workshop.acquire.subprocess.run", fake_acquire_run)
     acquire_url("https://www.twitch.tv/tyrone", tmp_path)
 
@@ -434,7 +446,39 @@ def test_subprocesses_receive_scrubbed_env(
     monkeypatch.setattr("workshop.probe.subprocess.run", fake_probe_run)
     read_ffprobe(tmp_path / "source.mp4")
 
-    assert len(captured_envs) == 2
+    # streamlink check, streamlink capture, rebase ffmpeg, then ffprobe.
+    assert len(captured_envs) == 4
     for env in captured_envs:
         assert "GEMINI_API_KEY" not in env
-        assert set(env).issubset({"PATH", "HOME", "TMPDIR"})
+        assert set(env).issubset({"PATH", "HOME", "TMPDIR", "USERPROFILE", "SYSTEMROOT"})
+
+
+def test_discovery_credentials_refuse_empty_and_pop_from_environ(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(ValueError, match="TwitchCredentials"):
+        TwitchCredentials(client_id="", access_token="tok")
+    with pytest.raises(ValueError, match="YouTubeDataCredentials"):
+        YouTubeDataCredentials(api_key="  ")
+    with pytest.raises(ValueError, match="KickCredentials"):
+        KickCredentials(access_token="")
+
+    secret = "discovery-secret-twitch"
+    creds = TwitchCredentials(client_id="cid", access_token=secret)
+    assert secret not in repr(creds)
+
+    monkeypatch.setenv("TWITCH_CLIENT_ID", "cid")
+    monkeypatch.setenv("TWITCH_ACCESS_TOKEN", "tw-tok")
+    monkeypatch.setenv("YOUTUBE_API_KEY", "yt-key")
+    monkeypatch.setenv("KICK_ACCESS_TOKEN", "kick-tok")
+    twitch, youtube, kick = load_discovery_credentials()
+    assert twitch.access_token == "tw-tok"
+    assert youtube.api_key == "yt-key"
+    assert kick.access_token == "kick-tok"
+    for var in (
+        "TWITCH_CLIENT_ID",
+        "TWITCH_ACCESS_TOKEN",
+        "YOUTUBE_API_KEY",
+        "KICK_ACCESS_TOKEN",
+    ):
+        assert var not in os.environ

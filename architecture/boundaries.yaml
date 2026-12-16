@@ -1,0 +1,45 @@
+# INV-TILL-NO-AIGATEWAY (CR-003).
+# The till must not load aigateway. QUERY uses an injected local Qwen client.
+# Cook, admit, sync, upload, WATCH, LINK, and FILE stay off the model path.
+
+till:
+  banned_modules:
+    - workshop
+    - upload
+    - stable_whisper
+    - ultralytics
+    - playwright
+    - google
+    - aigateway
+  must_not_import:
+    - aigateway
+  carve_outs:
+    - from: door.search_policy
+      to: local_qwen
+      intent: QUERY
+      access: read-only
+      purpose: >
+        OpenClaw search may call an injected local Qwen client only to route a
+        QUERY onto read-only inspect MCP tools. No writes, no pipeline triggers.
+
+ui:
+  must_not_import:
+    - aigateway
+
+door:
+  must_not_import:
+    - aigateway
+
+listing:
+  must_not_import:
+    - aigateway
+  banned_modules:
+    - aigateway
+  carve_outs:
+    - from: listing.description
+      to: local_qwen
+      intent: description-rewrite
+      access: injected-callable
+      purpose: >
+        Rewrite clip descriptions with an injected local Qwen client.
+        The caller supplies the client; listing does not import it.

@@ -4,14 +4,14 @@ from domain.span import Span
 from workshop.transcript import Word
 
 _TARGET_SECONDS = 60
-_MIN_SECONDS = 25
+_MIN_SECONDS = 50
 _MAX_SECONDS = 75
 
 
 def legal_spans(words: tuple[Word, ...]) -> tuple[Span, ...]:
     """Walk the words. Each window lands as close to 60 seconds as a word boundary allows.
 
-    A window outside 25 to 75 seconds is dropped. The next window starts after the previous end.
+    A window outside 50 to 75 seconds is dropped. The next window starts after the previous end.
     """
     spans: list[Span] = []
     index = 0

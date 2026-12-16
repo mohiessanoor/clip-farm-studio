@@ -1,13 +1,19 @@
 """One worker shift. python -m rail"""
 
 import os
+import sys
 
 from redis import Redis
 from rq import SimpleWorker
 
 from config import env as envfile
 from config.loader import load_worker_credentials
-from rail import QUEUE_NAME, SERIALIZER, configure_worker_credentials
+from rail import QUEUE_NAME, SERIALIZER, UPLOAD_QUEUE_NAME, configure_worker_credentials
+
+
+def queue_name_for(argv: list[str]) -> str:
+    """python -m rail upload listens only to the upload queue. Anything else is the cook queue."""
+    return UPLOAD_QUEUE_NAME if argv[:1] == ["upload"] else QUEUE_NAME
 
 
 def main() -> None:
@@ -24,7 +30,7 @@ def main() -> None:
     ) or "redis://127.0.0.1:6379/0"
     burst = os.environ.get("WORKER_BURST", "true").lower() != "false"
     connection = Redis.from_url(redis_url)
-    worker = SimpleWorker([QUEUE_NAME], connection=connection, serializer=SERIALIZER)
+    worker = SimpleWorker([queue_name_for(sys.argv[1:])], connection=connection, serializer=SERIALIZER)
     worker.work(burst=burst, logging_level="ERROR")
 
 

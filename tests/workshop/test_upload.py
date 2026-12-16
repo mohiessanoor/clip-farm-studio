@@ -89,6 +89,133 @@ def test_the_browser_opens_with_scrubbed_display_and_rejects_bad_youtube_session
     assert "GEMINI_API_KEY" not in env
 
 
+def test_tiktok_studio_posts_and_confirms_post_now(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Studio direct post: file → Post → Post now → content page."""
+    import asyncio
+    import sys
+    import types
+
+    from domain.upload import Platform
+    from upload.browser import post_with_browser
+
+    (tmp_path / "tiktok.json").write_text("{}", encoding="utf-8")
+    clip = Clip(start=0, end=60, text="spoken words", path=tmp_path / "clip_000.mp4")
+    clicks: list[str] = []
+    files: list[str] = []
+
+    class _FakeLocator:
+        def __init__(self, name: str = "") -> None:
+            self.name = name
+
+        @property
+        def first(self) -> "_FakeLocator":
+            return self
+
+        async def wait_for(self, **_kwargs: object) -> None:
+            return None
+
+        async def count(self) -> int:
+            return 1
+
+        async def is_enabled(self) -> bool:
+            return True
+
+        async def is_visible(self) -> bool:
+            return True
+
+        async def click(self) -> None:
+            clicks.append(self.name or "click")
+
+        async def fill(self, text: str) -> None:
+            clicks.append(f"fill:{text[:20]}")
+
+        async def set_input_files(self, path: str) -> None:
+            files.append(path)
+
+        async def inner_text(self) -> str:
+            if self.name == "body":
+                return "Uploaded (1MB)"
+            return self.name
+
+    class _FakePage:
+        url = "https://www.tiktok.com/tiktokstudio/upload?from=upload"
+
+        def set_default_timeout(self, _ms: int) -> None:
+            return None
+
+        async def goto(self, url: str, **_kwargs: object) -> None:
+            self.url = url
+
+        def locator(self, selector: str) -> _FakeLocator:
+            if selector == "body":
+                return _FakeLocator("body")
+            if "file" in selector:
+                return _FakeLocator("file")
+            if "textbox" in selector or "contenteditable" in selector:
+                return _FakeLocator("caption")
+            return _FakeLocator(selector)
+
+        def get_by_role(self, role: str, name: str | None = None, **_kwargs: object) -> _FakeLocator:
+            label = name or role
+            loc = _FakeLocator(str(label))
+
+            async def _wait(**_k: object) -> None:
+                if label == "Post now":
+                    # First wait succeeds so the modal is confirmed.
+                    return None
+
+            loc.wait_for = _wait  # type: ignore[method-assign]
+            return loc
+
+        async def wait_for_timeout(self, _ms: int) -> None:
+            # After Post now, move to content so the publisher exits.
+            if "Post now" in clicks:
+                self.url = "https://www.tiktok.com/tiktokstudio/content"
+            return None
+
+        async def evaluate(self, _script: str) -> None:
+            return None
+
+    class _FakeContext:
+        async def new_page(self) -> _FakePage:
+            return _FakePage()
+
+    class _FakeBrowser:
+        async def new_context(self, **_kwargs: object) -> _FakeContext:
+            return _FakeContext()
+
+        async def close(self) -> None:
+            return None
+
+    class _FakeChromium:
+        async def launch(self, **_kwargs: object) -> _FakeBrowser:
+            return _FakeBrowser()
+
+    class _FakePlaywrightCM:
+        async def __aenter__(self) -> object:
+            return types.SimpleNamespace(chromium=_FakeChromium())
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    fake_async_api = types.ModuleType("playwright.async_api")
+    fake_async_api.async_playwright = lambda: _FakePlaywrightCM()
+    fake_async_api.TimeoutError = TimeoutError
+    fake_pkg = types.ModuleType("playwright")
+    fake_pkg.async_api = fake_async_api
+    monkeypatch.setitem(sys.modules, "playwright", fake_pkg)
+    monkeypatch.setitem(sys.modules, "playwright.async_api", fake_async_api)
+    monkeypatch.setattr("upload.browser._ensure_display", lambda: None)
+
+    result = asyncio.run(post_with_browser(clip, Platform.TIKTOK, tmp_path))
+    assert "tiktokstudio/content" in (result or "")
+    assert files and files[0].endswith("clip_000.mp4")
+    assert "Post" in clicks
+    assert "Post now" in clicks
+
+
 #require session is a browser concern not a rail concern
 def test_the_rail_asks_a_publisher_for_each_platform(tmp_path: Path) -> None:
     from domain.upload import Platform
@@ -121,10 +248,12 @@ def test_instagram_reports_a_missing_token() -> None:
 
 
 def test_a_youtube_insert_is_public() -> None:
+    from listing import Listing
     from upload.youtube import insert_body
 
     clip = Clip(start=0, end=60, text="spoken words", path=Path("clip_000.mp4"))
-    body = insert_body(clip)
+    listing = Listing(title="spoken words", description="spoken words", hashtags=())
+    body = insert_body(clip, listing)
     assert body["status"]["privacyStatus"] == "public"
 
 
@@ -132,10 +261,15 @@ def test_a_youtube_insert_uploads_the_file(monkeypatch: pytest.MonkeyPatch, tmp_
     import json
     import urllib.request
 
+    from listing import Listing, write_listing
     from upload.youtube import publish_video
 
     clip_path = tmp_path / "clip_000.mp4"
     clip_path.write_bytes(b"public-clip")
+    write_listing(
+        clip_path,
+        Listing(title="spoken words", description="spoken words", hashtags=()),
+    )
     client = tmp_path / "youtube-client.json"
     client.write_text(
         json.dumps({"installed": {"client_id": "client-id", "client_secret": "client-secret"}}),

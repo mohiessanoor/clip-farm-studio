@@ -1,0 +1,10 @@
+{
+  "fixtures": [
+    {
+      "id": "vertical-slice-2b708996",
+      "media_path": "../../../out/render_vertical_slice_src_2b7089967ffc4ebab0d13ae19c89d886/audio.wav",
+      "chat_path": null,
+      "duration_seconds": 70.036678
+    }
+  ]
+}

@@ -17,6 +17,8 @@ from config.credentials import InstagramCredentials
 from config.loader import safe_subprocess_env
 from domain.clip import Clip
 from domain.upload import UploadError
+from listing import read_listing
+from upload.fields import pack_caption
 
 _GRAPH = "https://graph.facebook.com/v21.0"
 _CAPTION_LIMIT = 2200
@@ -36,10 +38,11 @@ def publish_reel(clip: Clip, creds: InstagramCredentials) -> str:
         raise UploadError("INSTAGRAM_USER_ID is not set")
     if not clip.path.is_file():
         raise UploadError("instagram clip file is missing")
+    caption = pack_caption(read_listing(clip.path), _CAPTION_LIMIT)
     # rupload processes the reel inside the one upload request and gives up
     # after about 35 seconds. A minute of 1080p does not finish in that window.
     with _offered_clip(clip.path) as video_url:
-        container = _create_container(user_id, token, video_url, clip.text)
+        container = _create_container(user_id, token, video_url, caption)
         _wait_until_finished(container, token)
         media_id = _publish(user_id, token, container)
         return _permalink(media_id, token)
@@ -50,7 +53,7 @@ def _create_container(user_id: str, token: str, video_url: str, text: str) -> st
         {
             "media_type": "REELS",
             "video_url": video_url,
-            "caption": " ".join(text.split())[:_CAPTION_LIMIT],
+            "caption": text[:_CAPTION_LIMIT],
             "share_to_feed": "true",
         }
     ).encode()

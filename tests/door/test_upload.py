@@ -84,6 +84,33 @@ def test_a_second_upload_while_uploading_is_rejected(client: TestClient, tmp_pat
     assert second.status_code == 409
 
 
+def test_list_uploads_returns_rows_for_the_job(client: TestClient, tmp_path: Path) -> None:
+    clip_path = tmp_path / "clip_000.mp4"
+    clip_path.write_bytes(b"clip")
+    job_id = _completed_job(clip_path)
+    empty = client.get(f"/jobs/{job_id}/uploads")
+    assert empty.status_code == 200
+    assert empty.json() == {"uploads": []}
+    posted = client.post(f"/jobs/{job_id}/clips/0/upload", json={"platform": "youtube"})
+    assert posted.status_code == 200
+    listed = client.get(f"/jobs/{job_id}/uploads")
+    assert listed.status_code == 200
+    assert listed.json() == {
+        "uploads": [
+            {
+                "platform": "youtube",
+                "status": "uploading",
+                "error": None,
+                "public_url": None,
+                "job_id": job_id,
+                "clip_id": "0",
+            }
+        ]
+    }
+    missing = client.get("/jobs/does-not-exist/uploads")
+    assert missing.status_code == 404
+
+
 def test_an_extra_upload_field_is_rejected(client: TestClient, tmp_path: Path) -> None:
     clip_path = tmp_path / "clip_000.mp4"
     clip_path.write_bytes(b"clip")

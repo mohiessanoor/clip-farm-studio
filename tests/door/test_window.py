@@ -1,4 +1,3 @@
-import json
 import os
 import subprocess
 import sys
@@ -53,32 +52,34 @@ def rail(tmp_path: Path):
     queue.empty()
 
 
-def _view(job_id: str, source: Path, status: str, step: str | None, error: str | None) -> dict:
-    return {
-        "id": job_id,
-        "source": {"sourceType": "path", "path": str(source)},
-        "status": status,
-        "current_step": step,
-        "clips": [],
-        "error": error,
-    }
-
-
-def _events(text: str) -> list[tuple[str, dict]]:
+def _events(text: str) -> list[tuple[str, str]]:
+    """Parse SSE blocks as (event name, joined data HTML)."""
     found = []
     for block in text.split("\n\n"):
         if not block.strip():
             continue
         name = None
-        data = None
+        data_lines: list[str] = []
         for line in block.split("\n"):
             if line.startswith("event:"):
                 name = line.removeprefix("event:").strip()
             elif line.startswith("data:"):
-                data = json.loads(line.removeprefix("data:").strip())
-        if name is not None and data is not None:
-            found.append((name, data))
+                data_lines.append(line.removeprefix("data:").strip())
+        if name is not None and data_lines:
+            found.append((name, "\n".join(data_lines)))
     return found
+
+
+def _assert_watch_message(html: str, job_id: str, status: str, step: str | None, error: str | None) -> None:
+    assert f"Job {job_id}" in html
+    assert f"watching {job_id}" in html
+    assert f"status {status}" in html
+    if step is None:
+        assert "step —" in html
+    else:
+        assert f"step {step}" in html
+    if error:
+        assert error in html
 
 
 def _run_worker() -> subprocess.CompletedProcess[str]:
@@ -134,14 +135,17 @@ def test_listener_hears_the_failure(rail, tmp_path: Path) -> None:
     worker.join(timeout=30)
     worked = worker_box["worked"]
     assert worked.returncode == 0, worked.stderr
-    assert _events(text) == [
-        ("PENDING", _view(job_id, source, "PENDING", None, None)),
-        ("PROCESSING", _view(job_id, source, "PROCESSING", "probe", None)),
-        (
-            "FAILED",
-            _view(job_id, source, "FAILED", "probe", f"source file is missing: {source}"),
-        ),
-    ]
+    events = _events(text)
+    assert [name for name, _ in events] == ["message", "message", "message"]
+    _assert_watch_message(events[0][1], job_id, "PENDING", None, None)
+    _assert_watch_message(events[1][1], job_id, "PROCESSING", "probe", None)
+    _assert_watch_message(
+        events[2][1],
+        job_id,
+        "FAILED",
+        "probe",
+        f"source file is missing: {source}",
+    )
 
 
 def test_late_listener_reads_the_failed_row(rail, tmp_path: Path) -> None:
@@ -155,9 +159,12 @@ def test_late_listener_reads_the_failed_row(rail, tmp_path: Path) -> None:
     with client.stream("GET", f"/jobs/{job_id}/events", timeout=10) as response:
         assert response.status_code == 200
         text = "".join(response.iter_text())
-    assert _events(text) == [
-        (
-            "FAILED",
-            _view(job_id, source, "FAILED", "probe", f"source file is missing: {source}"),
-        ),
-    ]
+    events = _events(text)
+    assert [name for name, _ in events] == ["message"]
+    _assert_watch_message(
+        events[0][1],
+        job_id,
+        "FAILED",
+        "probe",
+        f"source file is missing: {source}",
+    )

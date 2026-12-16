@@ -82,7 +82,11 @@ def gemini_generate(
 
 
 def gemini_batch(model: str, request: dict[str, object], creds: VendorCredentials) -> GatewayReply:
-    """Submit one inline batch, wait, and return the reply text."""
+    """Submit one inline batch, wait, and return the reply text.
+
+    A key without batch access refuses the create call before it reads the request.
+    The same model is then asked once, with the same instruction and the same body.
+    """
     api_key = _gemini_batch_key(creds)
     client = _gemini_client(api_key)
     src: Any = [request]
@@ -91,6 +95,8 @@ def gemini_batch(model: str, request: dict[str, object], creds: VendorCredential
     except GatewayError:
         raise
     except Exception as exc:
+        if _batch_closed(exc):
+            return _gemini_once(client, model, request, api_key)
         detail = _redact(str(exc).strip() or exc.__class__.__name__, (api_key,))
         raise GatewayError(f"{model} failed: {detail}") from exc
     deadline = time.monotonic() + _BATCH_TIMEOUT_SECONDS
@@ -114,6 +120,44 @@ def gemini_batch(model: str, request: dict[str, object], creds: VendorCredential
     if error:
         raise GatewayError(f"{model} failed: {_redact(str(error), (api_key,))}")
     response = getattr(inline, "response", None)
+    raw = str(getattr(response, "text", None) or "").strip()
+    if not raw:
+        raise GatewayError(f"{model} failed: returned no text")
+    return GatewayReply(
+        status=200,
+        text=raw,
+        finish_reason=_finish_reason(response),
+        usage=_usage_metadata(response),
+    )
+
+
+def _batch_closed(exc: Exception) -> bool:
+    return "failed_precondition" in str(exc).lower()
+
+
+def _gemini_once(client: Any, model: str, request: dict[str, object], api_key: str) -> GatewayReply:
+    contents = request.get("contents")
+    if contents is None:
+        raise GatewayError("gemini request is missing")
+    config_raw = request.get("config")
+    config = None
+    if isinstance(config_raw, dict):
+        kwargs: dict[str, object] = {}
+        instruction = config_raw.get("system_instruction")
+        response_mime = config_raw.get("response_mime_type")
+        if isinstance(instruction, str):
+            kwargs["system_instruction"] = instruction
+        if isinstance(response_mime, str):
+            kwargs["response_mime_type"] = response_mime
+        if kwargs:
+            config = types.GenerateContentConfig(**kwargs)
+    try:
+        response = client.models.generate_content(model=model, contents=contents, config=config)
+    except GatewayError:
+        raise
+    except Exception as exc:
+        detail = _redact(str(exc).strip() or exc.__class__.__name__, (api_key,))
+        raise GatewayError(f"{model} failed: {detail}") from exc
     raw = str(getattr(response, "text", None) or "").strip()
     if not raw:
         raise GatewayError(f"{model} failed: returned no text")

@@ -14,17 +14,28 @@ from config.credentials import (
     ChatCredentials,
     FramingCredentials,
     InstagramCredentials,
+    KickCredentials,
     RailCredentials,
     RenderCredentials,
     ScriptCredentials,
     SemanticCredentials,
     TikTokCredentials,
+    TwitchCredentials,
     VisionCredentials,
     WorkerCredentials,
     YouTubeCredentials,
+    YouTubeDataCredentials,
 )
 
-_SUBPROCESS_ENV_ALLOWLIST: tuple[str, ...] = ("PATH", "HOME", "TMPDIR")
+# HOME is the Unix home. Windows resolves home from USERPROFILE. Sockets on
+# Windows look up their provider catalog through SYSTEMROOT. Secrets stay off this list.
+_SUBPROCESS_ENV_ALLOWLIST: tuple[str, ...] = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "USERPROFILE",
+    "SYSTEMROOT",
+)
 
 
 class CredentialError(Exception):
@@ -52,6 +63,27 @@ def _pop_required(name: str, *, fallback: str | None = None) -> str:
     if value is None:
         raise CredentialError(f"{name} is not set")
     return value
+
+
+_COOKIES_NAME = "youtube-cookies.txt"
+_COOKIES_UNSET = object()
+_youtube_cookies_file: Path | None | object = _COOKIES_UNSET
+
+
+def youtube_cookies_file() -> Path | None:
+    """Pop ``YOUTUBE_COOKIES_FILE`` once. Fall back to the config-dir Netscape jar."""
+    global _youtube_cookies_file
+    if _youtube_cookies_file is not _COOKIES_UNSET:
+        return _youtube_cookies_file  # type: ignore[return-value]
+    named = _pop_optional("YOUTUBE_COOKIES_FILE")
+    if named:
+        path = Path(named)
+        _youtube_cookies_file = path if path.is_file() else None
+        return _youtube_cookies_file  # type: ignore[return-value]
+    config = (os.environ.get("CLIP_FARM_CONFIG_DIR") or "").strip()
+    candidate = Path(config) / _COOKIES_NAME if config else Path(".upload-config") / _COOKIES_NAME
+    _youtube_cookies_file = candidate if candidate.is_file() else None
+    return _youtube_cookies_file  # type: ignore[return-value]
 
 
 def load_script_credentials() -> ScriptCredentials:
@@ -239,4 +271,40 @@ def load_worker_credentials() -> WorkerCredentials:
         instagram=instagram_creds,
         tiktok=tiktok_creds,
         rail=rail_creds,
+    )
+
+
+def load_twitch_credentials() -> TwitchCredentials:
+    """Pop the Helix secret. The worker loader does not call this."""
+    try:
+        return TwitchCredentials(
+            client_id=_pop_required("TWITCH_CLIENT_ID"),
+            access_token=_pop_required("TWITCH_ACCESS_TOKEN"),
+        )
+    except ValueError as exc:
+        raise CredentialError("TWITCH_CLIENT_ID and TWITCH_ACCESS_TOKEN are required") from exc
+
+
+def load_youtube_data_credentials() -> YouTubeDataCredentials:
+    """Pop the Data API key. This is not the upload refresh token."""
+    try:
+        return YouTubeDataCredentials(api_key=_pop_required("YOUTUBE_API_KEY"))
+    except ValueError as exc:
+        raise CredentialError("YOUTUBE_API_KEY is not set") from exc
+
+
+def load_kick_credentials() -> KickCredentials:
+    """Pop the Kick public-API token. The worker loader does not call this."""
+    try:
+        return KickCredentials(access_token=_pop_required("KICK_ACCESS_TOKEN"))
+    except ValueError as exc:
+        raise CredentialError("KICK_ACCESS_TOKEN is not set") from exc
+
+
+def load_discovery_credentials() -> tuple[TwitchCredentials, YouTubeDataCredentials, KickCredentials]:
+    """Pop every discovery secret. One missing key fails the process."""
+    return (
+        load_twitch_credentials(),
+        load_youtube_data_credentials(),
+        load_kick_credentials(),
     )

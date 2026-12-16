@@ -1,0 +1,122 @@
+{
+  "description": "Discovery seat allocation: three live and three VOD under platform cap; PASSED skipped.",
+  "scenario": "seats_for_look",
+  "normalize": [],
+  "input": {
+    "taken": [],
+    "candidates": [
+      {
+        "id": "tw1",
+        "platform": "twitch",
+        "url": "https://www.twitch.tv/tw1",
+        "title": "tw1 show",
+        "creator": "alice",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 900,
+        "state": "worthy",
+        "kind": "live",
+        "language": "en"
+      },
+      {
+        "id": "tw2",
+        "platform": "twitch",
+        "url": "https://www.twitch.tv/tw2",
+        "title": "tw2 show",
+        "creator": "bob",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 800,
+        "state": "worthy",
+        "kind": "live",
+        "language": "en"
+      },
+      {
+        "id": "tw3",
+        "platform": "twitch",
+        "url": "https://www.twitch.tv/tw3",
+        "title": "tw3 show",
+        "creator": "carol",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 700,
+        "state": "worthy",
+        "kind": "live",
+        "language": "en"
+      },
+      {
+        "id": "yt1",
+        "platform": "youtube",
+        "url": "https://www.youtube.com/watch?v=yt1",
+        "title": "yt1 show",
+        "creator": "dave",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 600,
+        "state": "worthy",
+        "kind": "live",
+        "language": "en"
+      },
+      {
+        "id": "quiet",
+        "platform": "twitch",
+        "url": "https://www.twitch.tv/quiet",
+        "title": "quiet show",
+        "creator": "quiet",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 100,
+        "state": "passed",
+        "kind": "live",
+        "language": "en"
+      },
+      {
+        "id": "vod1",
+        "platform": "twitch",
+        "url": "https://www.twitch.tv/videos/vod1",
+        "title": "vod1 show",
+        "creator": "eve",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 2000,
+        "state": "worthy",
+        "kind": "vod",
+        "language": "en",
+        "started_at": "2026-12-04T22:00:00+00:00"
+      },
+      {
+        "id": "vod2",
+        "platform": "youtube",
+        "url": "https://www.youtube.com/watch?v=vod2",
+        "title": "vod2 show",
+        "creator": "frank",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 1500,
+        "state": "worthy",
+        "kind": "vod",
+        "language": "en",
+        "started_at": "2026-12-04T22:00:00+00:00"
+      },
+      {
+        "id": "vod3",
+        "platform": "youtube",
+        "url": "https://www.youtube.com/watch?v=vod3",
+        "title": "vod3 show",
+        "creator": "gina",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 1200,
+        "state": "worthy",
+        "kind": "vod",
+        "language": "en",
+        "started_at": "2026-12-04T22:00:00+00:00"
+      },
+      {
+        "id": "vod4",
+        "platform": "twitch",
+        "url": "https://www.twitch.tv/videos/vod4",
+        "title": "vod4 show",
+        "creator": "hank",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 1100,
+        "state": "worthy",
+        "kind": "vod",
+        "language": "en",
+        "started_at": "2026-12-04T22:00:00+00:00"
+      }
+    ]
+  }
+}

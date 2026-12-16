@@ -1,6 +1,7 @@
 out/
 *.mp4
 *.mkv
+*.pt
 __pycache__/
 .pytest_cache/
 .env

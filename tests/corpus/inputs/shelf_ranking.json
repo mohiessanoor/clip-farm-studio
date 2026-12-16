@@ -1,0 +1,26 @@
+{
+  "description": "Shelf ranking: top five publish; today's remainder of the ten carry; held misses leave.",
+  "scenario": "arrange_shelf",
+  "normalize": [],
+  "input": {
+    "clips": [
+      {"path": "new-0", "score": 0, "held": false, "stream": "new-0"},
+      {"path": "new-1", "score": 1, "held": false, "stream": "new-1"},
+      {"path": "new-2", "score": 2, "held": false, "stream": "new-2"},
+      {"path": "new-3", "score": 3, "held": false, "stream": "new-3"},
+      {"path": "new-4", "score": 4, "held": false, "stream": "new-4"},
+      {"path": "new-5", "score": 5, "held": false, "stream": "new-5"},
+      {"path": "new-6", "score": 6, "held": false, "stream": "new-6"},
+      {"path": "new-7", "score": 7, "held": false, "stream": "new-7"},
+      {"path": "new-8", "score": 8, "held": false, "stream": "new-8"},
+      {"path": "new-9", "score": 9, "held": false, "stream": "new-9"},
+      {"path": "new-10", "score": 10, "held": false, "stream": "new-10"},
+      {"path": "new-11", "score": 11, "held": false, "stream": "new-11"},
+      {"path": "old-0", "score": 100, "held": true, "stream": "old-0"},
+      {"path": "old-1", "score": 101, "held": true, "stream": "old-1"},
+      {"path": "old-2", "score": 102, "held": true, "stream": "old-2"},
+      {"path": "old-3", "score": 103, "held": true, "stream": "old-3"},
+      {"path": "old-4", "score": 104, "held": true, "stream": "old-4"}
+    ]
+  }
+}

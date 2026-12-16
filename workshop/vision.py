@@ -33,13 +33,18 @@ class _VisionEvent:
     score: float
 
 
-def vision_detections(media: Path, duration_seconds: float) -> dict[str, object]:
-    """Sample at 2 frames per second. Each hit keeps that sample's clock."""
+def vision_detections(
+    media: Path,
+    duration_seconds: float,
+    windows: tuple[tuple[float, float], ...] | None = None,
+) -> dict[str, object]:
+    """Sample at 2 frames per second inside the windows. Each hit keeps that sample's clock."""
     if not media.is_file():
         raise VisionError(f"not a file: {media}")
     if duration_seconds <= 0:
         raise VisionError("vision duration is not a positive clock")
-    detections, _frames = _scan(media, duration_seconds)
+    spans = windows if windows is not None else ((0.0, duration_seconds),)
+    detections, _frames = _scan(media, duration_seconds, spans)
     return detections
 
 
@@ -92,10 +97,18 @@ def vision_from_media(
     media: Path,
     duration_seconds: float,
     creds: VisionCredentials | None = None,
+    *,
+    windows: tuple[tuple[float, float], ...] = (),
 ) -> tuple[Signal, ...]:
-    """YOLO first. Qwen names a gated subset. A miss still keeps the clock."""
+    """Label selected spans only. Empty windows means no scan.
+
+    YOLO runs inside those windows. Qwen names a gated subset. A miss still keeps the clock.
+    Vision does not feed the selector, approve a highlight, veto a span, or re-rank the cut list.
+    """
+    if not windows:
+        return ()
     try:
-        detections, frames = _scan(media, duration_seconds)
+        detections, frames = _scan(media, duration_seconds, windows)
     except YoloError as exc:
         raise VisionError(str(exc)) from exc
     hits = detections.get("detections") if isinstance(detections, dict) else None
@@ -170,24 +183,42 @@ def _events(payload: object) -> tuple[_VisionEvent, ...]:
     return tuple(parsed)
 
 
-def _scan(media: Path, duration_seconds: float) -> tuple[dict[str, object], tuple[bytes, ...]]:
+def _scan(
+    media: Path,
+    duration_seconds: float,
+    windows: tuple[tuple[float, float], ...],
+) -> tuple[dict[str, object], tuple[bytes, ...]]:
     if not media.is_file():
         raise VisionError(f"not a file: {media}")
     if duration_seconds <= 0:
         raise VisionError("vision duration is not a positive clock")
     hits: list[dict[str, float]] = []
     frames: list[bytes] = []
-    moment = 0.0
-    while moment < duration_seconds:
-        try:
-            jpeg = _detection_frame(media, moment)
-        except YoloError as exc:
-            raise VisionError(str(exc)) from exc
-        if jpeg:
-            hits.append({"time": moment})
-            frames.append(jpeg)
-        moment += _FRAME_SECONDS
+    for raw_start, raw_end in windows:
+        start = max(0.0, float(raw_start))
+        end = min(float(raw_end), duration_seconds)
+        if end <= start:
+            continue
+        moment = start
+        while moment < end:
+            try:
+                jpeg = _detection_frame(media, moment)
+            except YoloError as exc:
+                # A clock with no picture is a miss. One of those at the tail used to
+                # discard every hit already found.
+                if not _no_picture(exc):
+                    raise VisionError(str(exc)) from exc
+                jpeg = None
+            if jpeg:
+                hits.append({"time": moment})
+                frames.append(jpeg)
+            moment += _FRAME_SECONDS
     return {"detections": hits}, tuple(frames)
+
+
+def _no_picture(exc: YoloError) -> bool:
+    detail = str(exc).lower()
+    return "conversion failed" in detail or "nothing was written" in detail
 
 
 def _hit_times(hits: list[object]) -> tuple[float | None, ...]:

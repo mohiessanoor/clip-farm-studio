@@ -94,9 +94,48 @@ def ensure_schema(conn: Connection) -> None:
             score DOUBLE PRECISION NOT NULL,
             chooser TEXT NOT NULL CHECK (chooser IN ('even', 'selector')),
             cells_json TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
             PRIMARY KEY (job_id, position)
         )
         """
+    )
+    conn.execute(
+        """
+        ALTER TABLE decisions
+        ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT ''
+        """
+    )
+    from ledger.candidates import ensure_candidates
+    from ledger.cost import ensure_cost_ledger
+    from ledger.eval_reports import ensure_eval_reports
+
+    ensure_candidates(conn)
+    ensure_cost_ledger(conn)
+    ensure_eval_reports(conn)
+    conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS jobs_id_trgm ON jobs USING gin (id gin_trgm_ops)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS jobs_source_value_trgm ON jobs USING gin (source_value gin_trgm_ops)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS decisions_passage_trgm ON decisions USING gin (passage gin_trgm_ops)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS decisions_reason_trgm ON decisions USING gin (reason gin_trgm_ops)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS candidates_creator_trgm ON discovery_candidates USING gin (creator gin_trgm_ops)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS candidates_title_trgm ON discovery_candidates USING gin (title gin_trgm_ops)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS uploads_error_trgm ON uploads USING gin (error gin_trgm_ops)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS uploads_public_url_trgm ON uploads USING gin (public_url gin_trgm_ops)"
     )
     conn.commit()
 
@@ -133,10 +172,13 @@ def count_waiting(conn: Connection) -> int:
     return int(row["waiting"])
 
 
-def admit_job(conn: Connection, job: Job, limit: int) -> bool:
-    """Atomically check PENDING count and insert the row if below limit."""
+def admit_job(conn: Connection, job: Job, limit: int | None) -> bool:
+    """Atomically check PENDING count and insert the row if below limit.
+
+    ``limit=None`` is a manual admit by the operator: no cap, always inserted.
+    """
     conn.execute("SELECT pg_advisory_xact_lock(%s)", (_ADMISSION_LOCK_KEY,))
-    if count_waiting(conn) >= limit:
+    if limit is not None and count_waiting(conn) >= limit:
         conn.rollback()
         return False
     insert_job(conn, job)
@@ -239,7 +281,9 @@ def fetch_job(conn: Connection, job_id: str) -> Job | None:
 
 def _job_from_row(row: dict[str, Any], clips: tuple[Clip, ...]) -> Job:
     if row["source_type"] == "path":
-        source: PathSource | UrlSource = PathSource(path=Path(row["source_value"]))
+        stored = Path(row["source_value"])
+        path = stored if stored.is_absolute() else stored.resolve()
+        source: PathSource | UrlSource = PathSource(path=path)
     else:
         source = UrlSource(url=row["source_value"])
     step = row["current_step"]

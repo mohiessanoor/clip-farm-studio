@@ -21,7 +21,8 @@ def main(argv: list[str]) -> int:
     envfile.load_env()
     try:
         creds = load_render_credentials()
-        output, _decisions, _signals = render_file(Path(argv[1]), creds)
+        media = Path(argv[1])
+        output, _decisions, _signals = render_file(media, creds, stream=media.stem)
     except (
         CredentialError,
         ProbeError,

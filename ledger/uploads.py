@@ -17,6 +17,29 @@ from domain.upload import Platform, Upload, UploadStatus
 Connection = psycopg.Connection[Any]
 
 
+def fetch_uploads_for_job(conn: Connection, job_id: str) -> tuple[Upload, ...]:
+    rows = conn.execute(
+        """
+        SELECT job_id, clip_position, platform, status, error, public_url
+        FROM uploads
+        WHERE job_id = %s
+        ORDER BY clip_position, platform
+        """,
+        (job_id,),
+    ).fetchall()
+    return tuple(
+        Upload(
+            job_id=row["job_id"],
+            clip_id=str(row["clip_position"]),
+            platform=Platform(row["platform"]),
+            status=UploadStatus(row["status"]),
+            error=row["error"],
+            public_url=row["public_url"],
+        )
+        for row in rows
+    )
+
+
 def fetch_upload(conn: Connection, job_id: str, clip_id: str, platform: str) -> Upload | None:
     row = conn.execute(
         """

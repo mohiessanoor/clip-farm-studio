@@ -1,7 +1,6 @@
 """The worker. cook, run, and upload_run."""
 
 import json
-from pathlib import Path
 
 import psycopg
 from psycopg.rows import dict_row
@@ -20,6 +19,7 @@ from domain.signal import Signal
 from domain.source import PathSource, UrlSource
 from domain.upload import Platform, UploadError
 from ledger import (
+    fetch_candidate_by_job,
     fetch_job,
     fetch_upload,
     save_decisions,
@@ -61,28 +61,31 @@ def cook(
     signals: tuple[Signal, ...] = (),
     *,
     creds: RenderCredentials | None = None,
+    stream: str | None = None,
 ) -> tuple[tuple[Clip, ...], tuple[Decision, ...], tuple[Signal, ...]]:
     """A local file can enter the workshop. A URL is acquired first."""
     source = job.source
     from workshop.render import render_file
+    from workshop.tray import label_from_source, render_tray
 
     effective = creds if creds is not None else _worker_creds.render
+    label = (stream or "").strip() or label_from_source(source)
 
     if isinstance(source, UrlSource):
         if effective is None:
             raise CookError("script credentials are not configured")
         from workshop.acquire import acquire_url
 
-        tray = (Path("out") / f"render_{job.id}").resolve()
+        tray = render_tray(job.id, label)
         media = acquire_url(source.url, tray)
-        return render_file(media, effective, job.id, signals)
+        return render_file(media, effective, job.id, signals, stream=label)
     if not isinstance(source, PathSource):
         raise CookError("source has not been acquired")
     if not source.path.is_file():
         raise CookError(f"source file is missing: {source.path}")
     if effective is None:
         raise CookError("script credentials are not configured")
-    return render_file(source.path, effective, job.id, signals)
+    return render_file(source.path, effective, job.id, signals, stream=label)
 
 
 def run(job_id: str) -> None:
@@ -98,7 +101,9 @@ def run(job_id: str) -> None:
         save_job(conn, working)
         announce(working)
         try:
-            output, decisions, signals = cook(working)
+            seated = fetch_candidate_by_job(conn, job_id)
+            stream = seated.creator if seated is not None else None
+            output, decisions, signals = cook(working, stream=stream)
             save_signals(conn, job_id, signals)
             save_decisions(conn, job_id, decisions)
             finished = job_complete(working, output)
@@ -109,8 +114,38 @@ def run(job_id: str) -> None:
             failed = job_fail(working, message)
             save_job(conn, failed)
             announce(failed)
+            try:
+                _seat_a_replacement(job_id, message)
+            except Exception as seat_exc:
+                raise exc from seat_exc
             raise
         announce(finished)
+
+
+def _seat_a_replacement(job_id: str, reason: str) -> None:
+    """A discovered cook that failed with a reason frees a seat. Fill it."""
+    if not reason.strip():
+        return
+    import psycopg
+    from psycopg.rows import dict_row
+    from redis import Redis
+    from rq import Queue
+
+    from discovery.admit import replace_failed_stream
+    from rail.queue import QUEUE_NAME, SERIALIZER
+
+    database_url = _database_url()
+
+    def open_book():
+        return psycopg.connect(database_url, row_factory=dict_row)
+
+    redis_url = _redis_url()
+    queue = (
+        Queue(QUEUE_NAME, connection=Redis.from_url(redis_url), serializer=SERIALIZER)
+        if redis_url
+        else None
+    )
+    replace_failed_stream(open_book, queue, job_id, reason=reason)
 
 
 def _upload_credentials_for(

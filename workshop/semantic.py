@@ -13,7 +13,8 @@ SEMANTIC_FALLBACK_MODEL = "deepseek-flash"
 _INSTRUCTION = (
     "Name the spoken passages that would work as short clips. "
     "Return JSON with one key passages, a list of objects with text "
-    "(the spoken words) and optional score from 0 to 1. "
+    "(the spoken words), reason (one short sentence why this passage "
+    "works as a clip), and optional score from 0 to 1. "
     "Copy the words exactly as they appear. Do not paraphrase. "
     "Do not include timestamps."
 )
@@ -27,6 +28,7 @@ class SemanticError(Exception):
 class _Passage:
     text: str
     score: float
+    reason: str
 
 
 def semantic_signals(
@@ -46,7 +48,11 @@ def semantic_signals(
             if found < 0:
                 break
             covered = _covered(spans, found, found + len(text))
-            if covered is not None:
+            # A zero-width match is not a window. Drop it. The other passages still stand.
+            if covered is not None and covered[-1].end > covered[0].start:
+                metadata: dict[str, object] = {"passage": text}
+                if passage.reason:
+                    metadata["reason"] = passage.reason
                 signals.append(
                     Signal(
                         job_id=job_id,
@@ -54,7 +60,7 @@ def semantic_signals(
                         start=covered[0].start,
                         end=covered[-1].end,
                         score=passage.score,
-                        metadata={"passage": text},
+                        metadata=metadata,
                     )
                 )
             cursor = found + len(text)
@@ -152,8 +158,22 @@ def _passages(payload: object) -> tuple[_Passage, ...]:
         text = item.get("text")
         if not isinstance(text, str) or not text.strip():
             continue
-        parsed.append(_Passage(text=" ".join(text.split()), score=_score(item.get("score"))))
+        parsed.append(
+            _Passage(
+                text=" ".join(text.split()),
+                score=_score(item.get("score")),
+                reason=_reason(item.get("reason")),
+            )
+        )
     return tuple(parsed)
+
+
+def _reason(raw: object) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise SemanticError("semantic reason is not a string")
+    return " ".join(raw.split())
 
 
 def _score(raw: object) -> float:

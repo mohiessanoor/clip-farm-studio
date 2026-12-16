@@ -8,7 +8,7 @@ class ClipError(Exception):
     """The clip would be an illegal span."""
 
 
-_MIN_SECONDS = 25
+_MIN_SECONDS = 50
 _MAX_SECONDS = 75
 
 

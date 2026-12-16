@@ -10,6 +10,8 @@ from typing import Any
 from config.credentials import YouTubeCredentials
 from domain.clip import Clip
 from domain.upload import UploadError
+from listing import Listing, read_listing
+from upload.fields import pack_description, pack_title
 
 _TITLE_LIMIT = 100
 _CAPTION_LIMIT = 5000
@@ -18,13 +20,13 @@ _INSERT_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=re
 
 
 #how should a clip appear on youtube?
-def insert_body(clip: Clip) -> dict[str, object]:
+def insert_body(clip: Clip, listing: Listing) -> dict[str, object]:
     """The insert body. Unset privacyStatus defaults to public, so the field is sent."""
-    text = " ".join(clip.text.split())
+    del clip
     return {
         "snippet": {
-            "title": (text or "clip")[:_TITLE_LIMIT],
-            "description": clip.text[:_CAPTION_LIMIT],
+            "title": pack_title(listing, _TITLE_LIMIT),
+            "description": pack_description(listing, _CAPTION_LIMIT),
         },
         "status": {
             "privacyStatus": "public",
@@ -38,12 +40,13 @@ def publish_video(clip: Clip, creds: YouTubeCredentials) -> str:
     """Resumable videos.insert. One session, then the file, then the watch URL."""
     if not clip.path.is_file():
         raise UploadError("youtube clip file is missing")
+    listing = read_listing(clip.path)
     refresh_token = creds.refresh_token.strip()
     if not refresh_token:
         raise UploadError("YOUTUBE_REFRESH_TOKEN is not set")
     client = _desktop_client(creds.client_file)
     access_token = _access_token(client, refresh_token)
-    session = _open_session(access_token, clip)
+    session = _open_session(access_token, clip, listing)
     video_id = _send_file(session, access_token, clip)
     return f"https://youtu.be/{video_id}"
 
@@ -92,8 +95,8 @@ def _access_token(client: dict[str, str], refresh_token: str) -> str:
 
 #headers are metadata about requests.
 # talk to yt api server and give details and ill give you a temporary upload mailbox. headers serve for authorization
-def _open_session(access_token: str, clip: Clip) -> str:
-    body = json.dumps(insert_body(clip)).encode()
+def _open_session(access_token: str, clip: Clip, listing: Listing) -> str:
+    body = json.dumps(insert_body(clip, listing)).encode()
     status, headers, payload = _open(
         urllib.request.Request(
             _INSERT_URL,

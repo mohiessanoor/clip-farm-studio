@@ -14,15 +14,15 @@ def test_a_window_lands_as_close_to_a_minute_as_the_words_allow() -> None:
     assert [(span.start, span.end) for span in spans] == [(0, 60)]
 
 
-def test_a_span_shorter_than_25_seconds_is_dropped() -> None:
-    spans = legal_spans(_words((0, 10), (10, 20)))
+def test_a_span_shorter_than_50_seconds_is_dropped() -> None:
+    spans = legal_spans(_words((0, 20), (20, 40)))
     assert spans == ()
 
 
 def test_a_span_past_75_seconds_is_not_kept() -> None:
     words = _words((0, 40), (40, 90))
     spans = legal_spans(words)
-    assert [(span.start, span.end) for span in spans] == [(0, 40), (40, 90)]
+    assert [(span.start, span.end) for span in spans] == [(40, 90)]
 
 
 def test_an_equal_distance_keeps_the_earlier_end() -> None:

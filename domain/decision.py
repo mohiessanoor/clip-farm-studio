@@ -18,3 +18,5 @@ class Decision:
     cells: dict[SignalKind, float]
     score: float
     chooser: Chooser
+    # Strongest overlapping semantic passage's why, when the provider gave one.
+    reason: str = ""

@@ -53,6 +53,7 @@ def _decision(
     score: float,
     chooser: Chooser,
     cells: dict[SignalKind, float] | None = None,
+    reason: str = "",
 ) -> Decision:
     return Decision(
         span=Span(start=start, end=end, text=text),
@@ -64,6 +65,7 @@ def _decision(
         },
         score=score,
         chooser=chooser,
+        reason=reason,
     )
 
 
@@ -81,6 +83,7 @@ def test_save_and_fetch_decisions_for_a_job(conn: psycopg.Connection) -> None:
                 SignalKind.CHAT: 0.5,
                 SignalKind.VISION: 0.0,
             },
+            reason="Clear punchline.",
         ),
         _decision(0, 60, "early", score=0.0, chooser=Chooser.SELECTOR),
     )

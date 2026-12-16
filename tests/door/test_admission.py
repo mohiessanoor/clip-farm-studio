@@ -10,6 +10,7 @@ from rq import Queue
 
 from domain.job import CurrentStep, job_at_step, job_fail
 from door.main import create_app
+from rail.admit import WAITING_LIMIT
 from ledger import ensure_schema, fetch_job, save_job
 from rail import SERIALIZER
 
@@ -23,7 +24,6 @@ ADMIN_DATABASE_URL = os.environ.get(
 )
 REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://127.0.0.1:6379/1")
 QUEUE_NAME = "studio"
-WAITING_LIMIT = 5
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -70,14 +70,14 @@ def _fill(client: TestClient) -> list[str]:
     return ids
 
 
-def test_sixth_waiting_job_is_refused(rail) -> None:
+def test_a_job_past_the_waiting_limit_is_refused(rail) -> None:
     client, queue = rail
     _fill(client)
     assert _counts() == (WAITING_LIMIT, WAITING_LIMIT)
     assert len(queue) == WAITING_LIMIT
 
     refused = client.post(
-        "/jobs", json={"sourceType": "url", "url": "https://example.com/sixth.mp4"}
+        "/jobs", json={"sourceType": "url", "url": "https://example.com/overflow.mp4"}
     )
     assert refused.status_code == 429
     assert refused.json() == {"detail": "too many jobs waiting"}
@@ -99,6 +99,30 @@ def test_a_bad_body_at_the_cap_is_still_rejected(rail, payload: dict, status: in
     assert response.status_code == status
     assert _counts() == (WAITING_LIMIT, WAITING_LIMIT)
     assert len(queue) == WAITING_LIMIT
+
+
+def test_a_pasted_link_ignores_the_cap_and_goes_to_the_front(rail) -> None:
+    client, queue = rail
+    waiting_ids = _fill(client)
+    assert _counts() == (WAITING_LIMIT, WAITING_LIMIT)
+
+    pending = client.post("/search", data={"q": "https://example.com/pasted.mp4"})
+    assert pending.status_code == 200
+    confirmed = client.post(
+        "/search/confirm",
+        data={"url": "https://example.com/pasted.mp4", "confirmed": "true"},
+    )
+    assert confirmed.status_code == 200
+    assert "Admitted" in confirmed.text
+
+    assert _counts() == (WAITING_LIMIT + 1, WAITING_LIMIT + 1)
+    assert len(queue) == WAITING_LIMIT + 1
+    first = queue.jobs[0].args[0]  # RQ's own id is not the studio job id
+    assert first not in waiting_ids
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        pasted = fetch_job(conn, first)
+    assert pasted is not None
+    assert pasted.source.url == "https://example.com/pasted.mp4"
 
 
 def test_a_job_that_left_pending_frees_a_slot(rail) -> None:

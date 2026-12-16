@@ -1,0 +1,19 @@
+{
+  "description": "Candidate admission: a passed candidate cannot be admitted; the book is never opened.",
+  "scenario": "admit_gate",
+  "normalize": [],
+  "input": {
+    "candidate": {
+      "id": "quiet",
+      "platform": "twitch",
+      "url": "https://www.twitch.tv/quiet",
+      "title": "please clip me",
+      "creator": "quiet",
+      "discovered_at": "2026-12-05T00:00:00+00:00",
+      "viewer_count": 10,
+      "state": "passed",
+      "kind": "live",
+      "language": "en"
+    }
+  }
+}

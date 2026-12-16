@@ -175,6 +175,45 @@ def test_gemini_batch_returns_inline_reply(monkeypatch: pytest.MonkeyPatch) -> N
     assert reply.text == '{"passages": []}'
 
 
+def test_a_closed_batch_door_asks_the_same_model_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Batch create is refused before the body is read. The same model still answers."""
+    seen: dict[str, object] = {}
+
+    class _Models:
+        def generate_content(self, model: str, contents: object, config: object = None) -> object:
+            seen["model"] = model
+            seen["contents"] = contents
+            seen["config"] = config
+            return type("Reply", (), {"text": '{"passages": []}'})()
+
+    class _Batches:
+        def create(self, model: str, src: object) -> object:
+            raise RuntimeError(
+                "400 FAILED_PRECONDITION. {'error': {'code': 400, 'message': 'Precondition check failed.', 'status': 'FAILED_PRECONDITION'}}"
+            )
+
+    monkeypatch.setattr(
+        "aigateway.gemini._gemini_client",
+        lambda _key: type("Client", (), {"batches": _Batches(), "models": _Models()})(),
+    )
+    request: dict[str, object] = {
+        "contents": [{"parts": [{"text": "hello"}], "role": "user"}],
+        "config": {"system_instruction": "Name passages.", "response_mime_type": "application/json"},
+    }
+    reply = exchange(
+        "gemini_batch",
+        "gemini-3.1-flash-lite",
+        request,
+        SemanticCredentials(gemini_api_key="gem-key"),
+    )
+    assert seen["model"] == "gemini-3.1-flash-lite"
+    assert seen["contents"] == request["contents"]
+    config = seen["config"]
+    assert getattr(config, "system_instruction", None) == "Name passages."
+    assert getattr(config, "response_mime_type", None) == "application/json"
+    assert reply.text == '{"passages": []}'
+
+
 def test_gemini_batch_poll_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Running:
         name = "batches/stuck"

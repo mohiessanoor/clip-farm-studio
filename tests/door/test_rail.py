@@ -151,7 +151,7 @@ def test_redis_failure_leaves_no_uploading_row(
     def broken_enqueue(*_args: object, **_kwargs: object) -> object:
         raise RedisError("redis down")
 
-    monkeypatch.setattr(client.app.state.queue, "enqueue", broken_enqueue)
+    monkeypatch.setattr(client.app.state.upload_queue, "enqueue", broken_enqueue)
     response = client.post(f"/jobs/{job_id}/clips/0/upload", json={"platform": "youtube"})
     assert response.status_code == 503
     assert response.json() == {"detail": "rail unreachable"}

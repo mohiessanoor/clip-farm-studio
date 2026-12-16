@@ -1,0 +1,15 @@
+{
+  "description": "One-clip-per-stream retention: only the highest score per stream may publish; extras are removed.",
+  "scenario": "arrange_shelf",
+  "normalize": [],
+  "input": {
+    "clips": [
+      {"path": "rage-a", "score": 0.95, "held": false, "stream": "yourrage"},
+      {"path": "rage-b", "score": 0.9, "held": false, "stream": "yourrage"},
+      {"path": "rage-c", "score": 0.88, "held": false, "stream": "yourrage"},
+      {"path": "ball-a", "score": 0.92, "held": false, "stream": "ball_rush"},
+      {"path": "ball-b", "score": 0.91, "held": false, "stream": "ball_rush"},
+      {"path": "kick-a", "score": 0.85, "held": false, "stream": "paymoneywubby"}
+    ]
+  }
+}

@@ -1,0 +1,77 @@
+# Host crontab example for Stage 6.5 upload cadence (count = 5).
+# Install on the RackNerd host only when the operator asks — do not add a Compose cron service.
+#
+# Zone is the host's civil time. Vixie/cronie: CRON_TZ below. systemd timers would use
+# the host timezone instead.
+CRON_TZ=UTC
+#
+# One stanza per channel till. --daily-cap 5 is the studio cap for now; change the
+# number of lines when the count changes. --posted-today is omitted so the tick
+# counts uploaded+uploading rows for that platform on the till.
+#
+# YouTube and Instagram: five ticks, 4 hours 48 minutes (288 minutes) apart.
+# First clock 00:00 is an operator choice; a different first clock still keeps the 288-minute gap.
+# Gaming is +5 minutes, misc +10, so those tills do not share the exact YouTube/Instagram minute.
+#
+# TikTok Studio named clocks: 09:30, 12:00, 15:30, 18:00, 20:00, 23:00.
+# TikTok named clock 23:00 is skipped (waiting) while the count is five.
+
+# crypto — 127.0.0.1:8000
+# YouTube
+0 0 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+48 4 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+36 9 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+24 14 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+12 19 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+# Instagram
+0 0 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+48 4 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+36 9 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+24 14 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+12 19 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+# TikTok (five of six named clocks)
+30 9 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+0 12 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+30 15 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+0 18 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+0 20 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8000 --media-root /var/lib/clipfarm/crypto/clips --daily-cap 5
+
+# gaming — 127.0.0.1:8001
+# YouTube
+5 0 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+53 4 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+41 9 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+29 14 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+17 19 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+# Instagram
+5 0 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+53 4 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+41 9 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+29 14 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+17 19 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+# TikTok (five of six named clocks)
+30 9 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+0 12 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+30 15 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+0 18 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+0 20 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8001 --media-root /var/lib/clipfarm/gaming/clips --daily-cap 5
+
+# misc — 127.0.0.1:8002
+# YouTube
+10 0 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+58 4 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+46 9 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+34 14 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+22 19 * * * python -m cadence once --platform youtube --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+# Instagram
+10 0 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+58 4 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+46 9 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+34 14 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+22 19 * * * python -m cadence once --platform instagram --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+# TikTok (five of six named clocks)
+30 9 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+0 12 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+30 15 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+0 18 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5
+0 20 * * * python -m cadence once --platform tiktok --base-url http://127.0.0.1:8002 --media-root /var/lib/clipfarm/misc/clips --daily-cap 5

@@ -1,0 +1,7 @@
+{
+  "description": "Non-worthy admission is refused before filing.",
+  "outcome": {
+    "refused": true,
+    "error": "only a worthy candidate can be admitted"
+  }
+}

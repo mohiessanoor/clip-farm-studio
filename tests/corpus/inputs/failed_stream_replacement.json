@@ -1,0 +1,61 @@
+{
+  "description": "Failed-stream replacement: next_spare picks the busiest worthy spare that is not same-show from 'held' and respects platform cap.",
+  "scenario": "next_spare",
+  "normalize": [],
+  "input": {
+    "spares": [
+      {
+        "id": "quiet",
+        "platform": "twitch",
+        "url": "https://www.twitch.tv/quiet",
+        "title": "quiet show",
+        "creator": "quiet",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 60,
+        "state": "worthy",
+        "kind": "live",
+        "language": "en"
+      },
+      {
+        "id": "loud",
+        "platform": "twitch",
+        "url": "https://www.twitch.tv/loud",
+        "title": "loud show",
+        "creator": "loud",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 400,
+        "state": "worthy",
+        "kind": "live",
+        "language": "en"
+      },
+      {
+        "id": "yt-pgl",
+        "platform": "youtube",
+        "url": "https://www.youtube.com/watch?v=Rca6vZG6coc",
+        "title": "Natus Vincere vs. Aurora Gaming - PGL Major Singapore 2026",
+        "creator": "PGL",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 58610,
+        "state": "worthy",
+        "kind": "live",
+        "language": "en"
+      }
+    ],
+    "held": [
+      {
+        "id": "tw-pgl",
+        "platform": "twitch",
+        "url": "https://www.twitch.tv/pgl",
+        "title": "Natus Vincere vs. Aurora Gaming - PGL Major Singapore 2026",
+        "creator": "PGL",
+        "discovered_at": "2026-12-05T00:00:00+00:00",
+        "viewer_count": 49642,
+        "state": "admitted",
+        "kind": "live",
+        "language": "en",
+        "job_id": "pgl-job"
+      }
+    ],
+    "seated": []
+  }
+}
