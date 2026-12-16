@@ -1,0 +1,25 @@
+# Till, book, and inspect only. No cook, no torch, no YOLO weights.
+FROM python:3.13-slim
+
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app
+
+COPY requirements-review.txt .
+RUN pip install --no-cache-dir -r requirements-review.txt
+
+COPY config config
+COPY domain domain
+COPY door door
+COPY ledger ledger
+COPY local_qwen local_qwen
+COPY operator_mcp operator_mcp
+COPY query query
+COPY rail rail
+COPY ui ui
+COPY workshop/__init__.py workshop/__init__.py
+COPY workshop/tray.py workshop/tray.py
+COPY ops/review ops/review
+
+EXPOSE 8000
+CMD ["uvicorn", "door.main:app", "--host", "0.0.0.0", "--port", "8000"]

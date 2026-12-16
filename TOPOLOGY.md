@@ -107,6 +107,7 @@ LINK/FILE  → wait for the operator to confirm
 | `requirements.txt` | Python dependencies for a local install. |
 | `Dockerfile` | Cook image (`clip-farm-studio:cook`): Python 3.13, ffmpeg, CPU torch, then the till and workshop packages. It does not copy `cadence/`, `sync/`, or `eval/`. |
 | `compose.yaml` | Laptop Stage 3: Postgres, Redis, till, cook worker. Ports bind to `127.0.0.1`. This is a wipe story. It is not the RackNerd layout. |
+| `compose.review.yaml` | Reviewer demo: Postgres, Redis, till, seeded book. Host port `127.0.0.1:8003`. No cook worker. |
 | `.github/workflows/clip-farm.yml` | On push and pull request: empty Postgres 16, empty Redis 7, `python -m pytest tests -q`. No ffmpeg cook, no sample show, no provider key. |
 
 ## Boundaries worth remembering

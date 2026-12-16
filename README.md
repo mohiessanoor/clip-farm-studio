@@ -1,8 +1,8 @@
 # Clip Farm Studio
 
-How do you clip streams without having to watch streams? How do you use LLMs without being subject to their caprices? You design a system that grants capability not authority.
+How do you clip streams without having to watch streams? How do you use LLMs without being subject to their caprices? You design a system that grants capability not authority?
 
-Clip Farm Studio is a Python-based media workflow that turns long-form streams and videos into short-form clips.
+Clip Farm Studio is a media operations system that turns long-form streams and videos into short-form clips.
 
 The system discovers or accepts sources, builds transcripts, extracts semantic and chat signals, selects highlight candidates, cuts clips, prepares upload metadata, and manages later publishing.
 
@@ -18,6 +18,8 @@ A source enters the studio as either:
 
 - An HTTP/HTTPS URL
 - A local file under the configured media root
+
+The studio is autonomous and sequential. After admission, discovery and the cook worker run without the operator watching, and the worker cooks one job at a time. A link pasted into the search bar waits on Confirm. A confirmed paste overrides that order and puts the new job at the front of the waiting queue.
 
 The workshop then:
 
@@ -86,6 +88,7 @@ For staged build history and rationale, see [`JOURNEY.md`](JOURNEY.md). For a sh
 | -------------------------------------------------- | ------------------------------------------------------ |
 | [`README.md`](README.md)                           | Project overview                                       |
 | [`docs/ui/`](docs/ui/)                             | Operator-window screenshots                            |
+| [`compose.review.yaml`](compose.review.yaml)       | Reviewer demo: till, book, seeded jobs                 |
 | [`TOPOLOGY.md`](TOPOLOGY.md)                       | Package map and ownership guide                        |
 | [`SPEC.md`](SPEC.md)                               | Authoritative product specification                    |
 | [`JOURNEY.md`](JOURNEY.md)                         | Historical build order and stage rationale             |
@@ -152,7 +155,7 @@ Admit a source URL.
 URL → Preview → Confirm → Admit
 ```
 
-A pasted YouTube URL waits on Confirm. Admission then returns the new job id.
+A pasted YouTube URL waits on Confirm. Admission then returns the new job id. That confirmed link goes to the front of the waiting queue, ahead of jobs discovery already filed. The cook still finishes the job it is already running, then takes the pasted source next.
 
 ![LINK confirm for a pasted YouTube URL](docs/ui/link-confirm.png)
 
@@ -189,6 +192,20 @@ QUERY never modifies studio state. These shots show inspect answers for complete
 ![QUERY list of completed jobs](docs/ui/query-completed-jobs.png)
 
 ![QUERY list of failed jobs](docs/ui/query-failed-jobs.png)
+
+## Reviewer demo
+
+A clone can open the till without vendor keys, YOLO weights, or a sample show:
+
+```bash
+docker compose -f compose.review.yaml up --build
+```
+
+Then open `http://127.0.0.1:8003`.
+
+The book is seeded with `review-pending`, `review-completed`, and `review-failed`. Try `watch review-pending`, `show completed jobs`, and `show failed jobs`. There is no cook worker in this stack. A confirmed link stays `PENDING`. Local Qwen is not required; QUERY falls back to inspect HTML.
+
+This is not the laptop cook (`compose.yaml`) and not the RackNerd layout.
 
 ## Operator MCP
 
