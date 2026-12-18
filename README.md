@@ -1,6 +1,7 @@
 # Clip Farm Studio
 
-How do you clip streams without having to watch streams? How do you use LLMs without being subject to their caprices? You design a system that grants capability not authority?
+I realise this is not a unique idea but I'm not trying to reinvent the wheel. This was an ai integration exercise. Also, it's better when you're in full control. I saw something about clipping and so I built a system that I don't have to pay for and don't have to babysit and one that lasts. It's called Clip Farm Studio. All the hard coded variables in the program are there because my laptop has limitations. Just like the upload sites also have limitations. Like I said, I don't want to babysit little kids that keep falling down.
+
 
 Clip Farm Studio is a media operations system that turns long-form streams and videos into short-form clips.
 
