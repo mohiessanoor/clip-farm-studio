@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from config.loader import safe_subprocess_env
+from domain.library import is_unsuccessful_library_path
 from listing import require_listing
 
-_UNSUCCESSFUL_MARKER = ("clips", "unsuccessful")
 _OBJECT_STORE_PREFIXES = ("s3://", "r2://")
 # Protocol stream dropped (exit 12) or the same sentence in stderr: wait, then try again.
 CONNECTION_RETRY_SECONDS = 5 * 60
@@ -44,7 +44,7 @@ def plan_batch(mp4_paths: Sequence[Path | str]) -> SyncBatch:
     seen: set[Path] = set()
     for raw in mp4_paths:
         mp4 = Path(raw)
-        if _is_unsuccessful_library_path(mp4):
+        if is_unsuccessful_library_path(mp4):
             raise ValueError(f"unsuccessful clips do not sync: {mp4}")
         if not mp4.is_file():
             raise FileNotFoundError(f"mp4 missing for clip {mp4.stem}")
@@ -174,13 +174,3 @@ def _run_rsync(argv: list[str], *, env: dict[str, str], **_kwargs: object) -> su
         capture_output=True,
         text=True,
     )
-
-
-def _is_unsuccessful_library_path(mp4: Path) -> bool:
-    # Resolve first so "../unsuccessful" and symlinks cannot hide the folder;
-    # casefold because Windows/macOS filesystems are case-insensitive.
-    parts = tuple(part.casefold() for part in mp4.resolve().parts)
-    for index in range(len(parts) - 1):
-        if parts[index : index + 2] == _UNSUCCESSFUL_MARKER:
-            return True
-    return False

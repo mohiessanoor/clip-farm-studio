@@ -262,6 +262,22 @@ def test_shelf_list_returns_publish_carry_remove(
     assert all("score" in item for item in shelf["publish"])
 
 
+def test_shelf_list_picks_the_higher_scoring_clip(
+    conn: psycopg.Connection, tmp_path: Path
+) -> None:
+    job = job_new("job-shelf-two", url_source("https://example.com/two.mp4"))
+    insert_job(conn, job)
+    cooking = job_at_step(job, CurrentStep.RENDER)
+    save_job(conn, cooking)
+    first, second = _clip(tmp_path / "first.mp4"), _clip(tmp_path / "second.mp4")
+    save_job(conn, job_complete(cooking, (first, second)))
+    save_decisions(conn, job.id, (_decision("weak", score=0.2), _decision("strong", score=0.9)))
+
+    shelf = call_tool(conn, "shelf.list", {})
+    assert [item["path"] for item in shelf["publish"]] == [str(second.path)]
+    assert shelf["publish"][0]["score"] == 0.9
+
+
 def test_cost_summarize_counts_failures_by_model_without_writes(
     conn: psycopg.Connection,
 ) -> None:

@@ -1,16 +1,27 @@
 """Observe the current shelf ranking from ledger facts. Does not publish."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Sequence
 
 import psycopg
 
+from domain.clip import Clip
+from domain.decision import Decision
 from domain.job import JobStatus
 from domain.shelf import ScoredClip, arrange_shelf
 from ledger.inspect import fetch_job_updated_at, fetch_jobs_matching
 from ledger.decisions import fetch_decisions
 
 Connection = psycopg.Connection[Any]
+
+
+def pick_winner(clips: Sequence[Clip], decisions: Sequence[Decision]) -> tuple[Clip, float]:
+    """The clip whose paired decision scores highest; the first clip when none is scored."""
+    winner, score = clips[0], 0.0
+    for index, (clip, decision) in enumerate(zip(clips, decisions)):
+        if index == 0 or decision.score > score:
+            winner, score = clip, decision.score
+    return winner, score
 
 
 def list_shelf(
@@ -24,12 +35,7 @@ def list_shelf(
         if not job.clips:
             continue
         decisions = fetch_decisions(conn, job.id)
-        score = max((item.score for item in decisions), default=0.0)
-        winner = job.clips[0]
-        for clip, decision in zip(job.clips, decisions):
-            if decision.score > score:
-                score = decision.score
-                winner = clip
+        winner, score = pick_winner(job.clips, decisions)
         stamp = fetch_job_updated_at(conn, job.id)
         scored = ScoredClip(
             path=str(winner.path),

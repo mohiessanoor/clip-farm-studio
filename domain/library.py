@@ -5,9 +5,13 @@ Unsuccessful (discarded) clips stay for review for ``REVIEW_DAYS``, laptop only,
 then are deleted from disk. They are never synced to RackNerd.
 """
 
+import shutil
+from datetime import datetime, timedelta
 from pathlib import Path
 
 REVIEW_DAYS = 3
+_UNSUCCESSFUL_MARKER = ("clips", "unsuccessful")
+_SUCCESSFUL_MARKER = ("clips", "successful")
 _DEFAULT_ROOT_NAME = "clip farm videos"
 
 
@@ -32,3 +36,50 @@ def successful_clips_dir(root: Path | None = None) -> Path:
 
 def unsuccessful_clips_dir(root: Path | None = None) -> Path:
     return (root or library_root()) / "clips" / "unsuccessful"
+
+
+def is_unsuccessful_library_path(path: Path) -> bool:
+    """True when ``path`` sits under ``clips/unsuccessful``."""
+    return _has_marker(path, _UNSUCCESSFUL_MARKER)
+
+
+def is_successful_library_path(path: Path) -> bool:
+    """True when ``path`` sits under ``clips/successful``."""
+    return _has_marker(path, _SUCCESSFUL_MARKER)
+
+
+def _has_marker(path: Path, marker: tuple[str, str]) -> bool:
+    # Resolve first so "../unsuccessful" and symlinks cannot hide the folder;
+    # casefold because Windows/macOS filesystems are case-insensitive.
+    parts = tuple(part.casefold() for part in path.resolve().parts)
+    for index in range(len(parts) - 1):
+        if parts[index : index + 2] == marker:
+            return True
+    return False
+
+
+def sweep_expired_unsuccessful(
+    root: Path | None = None,
+    *,
+    now: datetime,
+    days: int = REVIEW_DAYS,
+) -> tuple[Path, ...]:
+    """Delete entries under ``unsuccessful/`` whose mtime is older than ``days``.
+
+    Returns the removed paths. A missing folder removes nothing. ``now`` must
+    be timezone-aware when the filesystem stamp is read as UTC.
+    """
+    folder = unsuccessful_clips_dir(root)
+    if not folder.is_dir():
+        return ()
+    cutoff = (now - timedelta(days=days)).timestamp()
+    removed: list[Path] = []
+    for entry in sorted(folder.iterdir()):
+        if entry.stat().st_mtime >= cutoff:
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+        removed.append(entry)
+    return tuple(removed)

@@ -79,6 +79,8 @@ functional_requirements:
     behaviour: "Unsuccessful clips stay on the laptop for three review days and are never uploaded."
     checked_by:
       - tests/domain/test_library.py::test_review_hold_is_three_days
+      - tests/library/test_library.py::test_sweep_deletes_only_expired_entries
+      - tests/library/test_library.py::test_place_shelf_copies_publish_and_remove_and_leaves_carry
       - tests/discovery/test_boundaries.py::test_arrange_shelf_does_not_upload_or_touch_disk
   FR-017:
     behaviour: "A failed platform list is skipped; the other lists in the look are still judged."
@@ -162,6 +164,7 @@ invariants:
     rule: "Unsuccessful library review hold is three days."
     checked_by:
       - tests/domain/test_library.py::test_review_hold_is_three_days
+      - tests/library/test_library.py::test_sweep_deletes_only_expired_entries
   INV-006:
     rule: "Shelf publish count is five and keep count is ten."
     checked_by:
@@ -248,3 +251,13 @@ impossible_states:
     state: "A seventh job waiting in the queue after admission."
     forbidden_by:
       - tests/discovery/test_poll.py::test_a_full_queue_leaves_the_candidate_worthy
+  IMP-010:
+    state: "A library path that escapes the library root, or a carry clip copied into the library."
+    forbidden_by:
+      - tests/library/test_library.py::test_path_guards_resolve_dotdot_and_case
+      - tests/library/test_library.py::test_place_shelf_copies_publish_and_remove_and_leaves_carry
+  IMP-011:
+    state: "A job's first clip wins the shelf when a later clip has a higher decision score."
+    forbidden_by:
+      - tests/query/test_shelf.py::test_a_later_higher_scoring_clip_wins
+      - tests/operator_mcp/test_tools.py::test_shelf_list_picks_the_higher_scoring_clip

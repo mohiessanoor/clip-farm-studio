@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from domain.library import is_unsuccessful_library_path
 from listing.channels import (
     CHANNEL_ALLOWLISTS,
     CHANNEL_DEFAULTS,
@@ -16,7 +17,6 @@ from listing.channels import (
 from listing.description import rewrite_description
 from listing.topics import topic_tokens_from_text
 
-_UNSUCCESSFUL_MARKER = ("clips", "unsuccessful")
 _QWEN_BATCH_CAP = 5
 
 
@@ -84,7 +84,7 @@ def write_batch_listings(clips, *, channel, qwen_client) -> BatchListingOutcome:
 
     for clip in clips:
         mp4 = Path(clip.mp4_path)
-        if _is_unsuccessful_library_path(mp4):
+        if is_unsuccessful_library_path(mp4):
             continue
         base = build_listing(clip.clip_text, reason=clip.reason, channel=key)
         description = base.description
@@ -127,7 +127,7 @@ def write_batch_listings(clips, *, channel, qwen_client) -> BatchListingOutcome:
 
 def write_listing(mp4_path: Path | str, listing: Listing) -> Path:
     mp4 = Path(mp4_path)
-    if _is_unsuccessful_library_path(mp4):
+    if is_unsuccessful_library_path(mp4):
         raise ValueError(f"unsuccessful clips do not get a listing: {mp4}")
     dest = mp4.parent / "listing.json"
     payload = {
@@ -207,13 +207,3 @@ def _hashtags(channel: str, topic_tokens: tuple[str, ...]) -> tuple[str, ...]:
     for token in topic_tokens:
         _add(token)
     return tuple(chosen)
-
-
-def _is_unsuccessful_library_path(mp4: Path) -> bool:
-    # Resolve first so "../unsuccessful" and symlinks cannot hide the folder;
-    # casefold because Windows/macOS filesystems are case-insensitive.
-    parts = tuple(part.casefold() for part in mp4.resolve().parts)
-    for index in range(len(parts) - 1):
-        if parts[index : index + 2] == _UNSUCCESSFUL_MARKER:
-            return True
-    return False

@@ -17,7 +17,7 @@ Map: [`../TOPOLOGY.md`](../TOPOLOGY.md). Proofs: [`../tests/domain/`](../tests/d
 | `upload.py` | One attempt to post one clip to one platform. The job's `COMPLETED` does not read this. |
 | `candidate.py` | A discovered stream or VOD. Not a job. |
 | `shelf.py` | Which scored clips go up today, which wait one night, which are reviewed. One clip per stream. |
-| `library.py` | Laptop paths under `clip farm videos/`: sources, successful, unsuccessful. |
+| `library.py` | Laptop paths under `clip farm videos/`: sources, successful, unsuccessful. Also the one `clips/unsuccessful` / `clips/successful` path guard and the `REVIEW_DAYS` sweep. |
 | `cost.py` | One billed call or ear. Unknown units stay unknown. They are not stored as zero. |
 
 `__init__.py` is empty. Import the module you mean.

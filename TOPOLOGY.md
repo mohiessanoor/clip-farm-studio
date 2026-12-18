@@ -49,7 +49,7 @@ The laptop library is outside this repo: `clip farm videos/` (`CLIP_FARM_VIDEOS_
 | Operator MCP | `python -m operator_mcp` | stdio JSON-RPC. Read-only tools. |
 | Eval | `eval` | Reads cook telemetry into the cost ledger. |
 
-`config.env.load_env()` runs only in `workshop/__main__.py`, `rail/__main__.py`, `discovery/__main__.py`, and `sync/__main__.py`. Provider modules receive a frozen credential object. They do not read `os.environ`.
+`config.env.load_env()` runs only in `workshop/__main__.py`, `rail/__main__.py`, `discovery/__main__.py`, `sync/__main__.py`, and `library/__main__.py`. Provider modules receive a frozen credential object. They do not read `os.environ`.
 
 ## How a clip moves
 
