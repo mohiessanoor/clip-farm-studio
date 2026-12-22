@@ -55,6 +55,7 @@ class HandoffResult:
     placed: int = 0
     listed: int = 0
     synced: int = 0
+    mirrored: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -122,8 +123,27 @@ def run_once(
         _fail(result, f"sync failed: {exc}")
         return result
     result.synced = len(targets)
-    _remember_synced(library, [source for source, target in listed if target in targets])
+    synced_sources = [source for source, target in listed if target in targets]
+    _remember_synced(library, synced_sources)
     log.info("handoff: synced %d clip(s) to %s", result.synced, destination)
+
+    laptop_url = (database_url if database_url is not None else os.environ.get("DATABASE_URL", "")).strip()
+    media_root = _resolve_media_root(destination)
+    job_ids = [by_path[source].clip.stream for source in synced_sources if source in by_path]
+    if laptop_url:
+        from handoff.vps_mirror import mirror_synced_jobs, maybe_run_cadence_ticks
+
+        try:
+            result.mirrored = mirror_synced_jobs(
+                laptop_url=laptop_url,
+                vps_url=None,
+                job_ids=job_ids,
+                media_root=media_root,
+            )
+        except Exception as exc:
+            _fail(result, f"VPS ledger mirror failed: {exc}")
+        for message in maybe_run_cadence_ticks(media_root=media_root):
+            _fail(result, message)
     return result
 
 
@@ -195,6 +215,15 @@ def _read_synced(root: Path) -> set[str]:
     if not path.is_file():
         return set()
     return {line for line in path.read_text(encoding="utf-8").splitlines() if line}
+
+
+def _resolve_media_root(remote: str) -> Path:
+    named = os.environ.get("CLIP_FARM_SYNC_MEDIA_ROOT", "").strip()
+    if named:
+        return Path(named)
+    from handoff.vps_mirror import media_root_from_remote
+
+    return media_root_from_remote(remote)
 
 
 def _remember_synced(root: Path, sources: Sequence[str]) -> None:
