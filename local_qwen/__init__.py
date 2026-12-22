@@ -12,7 +12,7 @@ import urllib.request
 from urllib.parse import urlparse
 
 _DEFAULT_BASE_URL = "http://127.0.0.1:11434"
-_DEFAULT_MODEL = "qwen3:8b"
+_DEFAULT_MODEL = "qwen2.5:latest"
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
