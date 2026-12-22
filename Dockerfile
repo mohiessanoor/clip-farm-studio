@@ -25,12 +25,15 @@ COPY config config
 COPY discovery discovery
 COPY domain domain
 COPY door door
+COPY handoff handoff
 COPY ledger ledger
+COPY library library
 COPY listing listing
 COPY local_qwen local_qwen
 COPY operator_mcp operator_mcp
 COPY query query
 COPY rail rail
+COPY sync sync
 COPY ui ui
 COPY upload upload
 COPY workshop workshop

@@ -29,6 +29,10 @@ if (-not (Test-CookAlive)) { $needsStart = $true }
 Set-Location $Root
 if (-not $needsStart) {
     & $Python (Join-Path $PSScriptRoot "reconcile_rail.py") | Out-Null
+    # Catch-up if the worker's own handoff missed (VPS down, remote unset).
+    # Logging goes to stderr; do not let it trip $ErrorActionPreference = "Stop".
+    $ErrorActionPreference = "Continue"
+    & $Python -m handoff once *>> (Join-Path $LogDir "handoff.log")
     exit 0
 }
 

@@ -1,6 +1,7 @@
 """The worker. cook, run, and upload_run."""
 
 import json
+import logging
 
 import psycopg
 from psycopg.rows import dict_row
@@ -29,6 +30,7 @@ from ledger import (
 )
 
 
+logger = logging.getLogger(__name__)
 _worker_creds = WorkerCredentials()
 
 
@@ -120,6 +122,17 @@ def run(job_id: str) -> None:
                 raise exc from seat_exc
             raise
         announce(finished)
+    _hand_off(database_url)
+
+
+def _hand_off(database_url: str) -> None:
+    """Library, listings, and rsync for the finished cook. A failure never fails the job."""
+    try:
+        from handoff import run_once
+
+        run_once(database_url=database_url)
+    except Exception:
+        logger.exception("handoff after cook failed; the job stays COMPLETED")
 
 
 def _seat_a_replacement(job_id: str, reason: str) -> None:

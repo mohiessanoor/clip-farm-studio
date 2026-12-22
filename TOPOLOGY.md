@@ -90,6 +90,7 @@ LINK/FILE  → wait for the operator to confirm
 | [`discovery/`](discovery/README.md) | YouTube, Twitch, Kick lists; taste; seats; admission | What gets a job |
 | [`listing/`](listing/README.md) | Title, description, allowlisted hashtags, `listing.json` | Copy beside the mp4 |
 | [`sync/`](sync/README.md) | rsync handoff | What leaves the laptop |
+| [`handoff/`](handoff/README.md) | Cook-done chain: library, listings for publish, rsync (`CLIP_FARM_SYNC_REMOTE`) | What runs after a cook completes |
 | [`upload/`](upload/README.md) | Platform publishers | How a clip is posted |
 | [`cadence/`](cadence/README.md) | One cron tick against the existing upload door | When a post is requested |
 | [`ui/`](ui/README.md) | pywebview, OpenClaw | The desktop search bar |
@@ -105,7 +106,7 @@ LINK/FILE  → wait for the operator to confirm
 | File | Owns |
 | --- | --- |
 | `requirements.txt` | Python dependencies for a local install. |
-| `Dockerfile` | Cook image (`clip-farm-studio:cook`): Python 3.13, ffmpeg, CPU torch, then the till and workshop packages. It does not copy `cadence/`, `sync/`, or `eval/`. |
+| `Dockerfile` | Cook image (`clip-farm-studio:cook`): Python 3.13, ffmpeg, CPU torch, then the till and workshop packages. It copies `handoff/`, `library/`, and `sync/` because the worker imports the handoff, but ships no rsync. It does not copy `cadence/` or `eval/`. |
 | `compose.yaml` | Laptop Stage 3: Postgres, Redis, till, cook worker. Ports bind to `127.0.0.1`. This is a wipe story. It is not the RackNerd layout. |
 | `compose.review.yaml` | Reviewer demo: Postgres, Redis, till, seeded book. Host port `127.0.0.1:8003`. No cook worker. |
 | `.github/workflows/clip-farm.yml` | On push and pull request: empty Postgres 16, empty Redis 7, `python -m pytest tests -q`. No ffmpeg cook, no sample show, no provider key. |
