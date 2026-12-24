@@ -1,2 +1,5 @@
 ops/racknerd/cadence/crontab.example text eol=lf
 ops/racknerd/cadence/*.sh text eol=lf
+ops/racknerd/health-remote.sh text eol=lf
+ops/racknerd/tailscale-postgres.sh text eol=lf
+ops/racknerd/purge-clip-mp4s.sh text eol=lf

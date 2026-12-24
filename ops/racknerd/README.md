@@ -32,6 +32,8 @@ The GPU box reaches **host** Postgres and Redis over **Tailscale**. Those daemon
 
 An **SSH tunnel** is the **fallback** when Tailscale is down. It is not a second design.
 
+**Setup walkthrough:** [`TAILSCALE.md`](TAILSCALE.md) and `tailscale-postgres.sh` (Postgres listen + `pg_hba` for `100.64.0.0/10`).
+
 Publish the FastAPI door only on `127.0.0.1` (or a Tailscale address). Do not publish Compose ports on `0.0.0.0`.
 
 ## Playwright Chromium
@@ -45,3 +47,6 @@ Playwright is not resident. **At most one** Playwright **Chromium** browser on t
 | `compose.yaml` | VPS app plane: FastAPI and the upload RQ worker. Postgres and Redis are not in this file. |
 | `clipfarm-upload@.service` | systemd template for the upload worker. |
 | `cadence/` | Host crontab example and the note for Stage 6.5. The clock is cron, not this Compose file. The code it runs is `cadence/` at the repo root. |
+| `health-remote.sh` | VPS health probe. From the laptop: `Get-Content ops/racknerd/health-remote.sh -Raw | ssh racknerd bash -s`, or run `ops/desktop/probe-studio.ps1`. |
+
+**Windows:** do not pass a PowerShell here-string as extra `ssh` arguments with `bash -s` — remote bash waits on stdin and hangs. Pipe the script file into `ssh … bash -s` instead.

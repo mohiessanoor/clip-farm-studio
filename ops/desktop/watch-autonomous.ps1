@@ -36,4 +36,11 @@ if (-not $needsStart) {
     exit 0
 }
 
-& $StartScript
+# Run full start in a hidden host so docker compose progress does not flash a console.
+Start-Process -FilePath "powershell.exe" `
+    -ArgumentList @(
+        "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
+        "-File", $StartScript
+    ) `
+    -WorkingDirectory $Root `
+    -WindowStyle Hidden

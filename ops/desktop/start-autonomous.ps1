@@ -1,11 +1,20 @@
 # Laptop autonomous stack: Docker till + book + queue; host GPU cook (not the Compose worker).
+param([switch]$VerboseLog)
+
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Python = (Get-Command python).Source
 $LogDir = Join-Path $Root ".agent"
 $WorkerLog = Join-Path $LogDir "cook-worker.log"
 $WorkerPidFile = Join-Path $LogDir "cook-worker.pid"
+$StartLog = Join-Path $LogDir "start-autonomous.log"
 $Till = "http://127.0.0.1:8000/health"
+
+function Write-StartLog([string]$Message) {
+    $line = "{0:o} {1}" -f (Get-Date), $Message
+    Add-Content -Path $StartLog -Value $line -Encoding utf8
+    if ($VerboseLog) { Write-Host $Message }
+}
 
 function Test-TillUp {
     try {
@@ -49,9 +58,11 @@ $ErrorActionPreference = "Continue"
 wsl -d Ubuntu-24.04 -- bash -lc "sudo service redis-server stop 2>/dev/null || sudo systemctl stop redis-server 2>/dev/null || true" 2>$null | Out-Null
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
-docker compose up -d postgres redis door | Out-Null
-docker compose stop worker 2>&1 | Out-Null
+$env:COMPOSE_ANSI = "never"
+docker compose up -d --quiet-pull postgres redis door *>> $StartLog
+docker compose stop worker *>> $StartLog
 $ErrorActionPreference = $prevEap
+Write-StartLog "compose up postgres redis door"
 
 $deadline = (Get-Date).AddMinutes(3)
 do {
@@ -61,7 +72,7 @@ do {
 if (-not $up) { throw "Till did not become healthy on port 8000" }
 
 # No cook is running yet: any PROCESSING row is orphaned (e.g. dead Compose worker).
-& $Python -c @"
+$orphanOut = & $Python -c @"
 from config import env as envfile
 import os
 import psycopg
@@ -88,7 +99,8 @@ with psycopg.connect(url, row_factory=dict_row) as conn:
 for job in failed:
     announce(job, redis)
 print('recovered_orphans', len(failed))
-"@
+"@ 2>&1
+Write-StartLog ($orphanOut | Out-String).Trim()
 
 Stop-CookWorker
 
@@ -107,4 +119,4 @@ $proc = Start-Process -FilePath $Python -ArgumentList $startArgs `
     -RedirectStandardError (Join-Path $LogDir "cook-worker.err.log") `
     -PassThru
 Set-Content -Path $WorkerPidFile -Value $proc.Id -NoNewline
-Write-Host "clip-farm autonomous: till=8000 cook_pid=$($proc.Id) log=$WorkerLog"
+Write-StartLog "clip-farm autonomous: till=8000 cook_pid=$($proc.Id) worker_log=$WorkerLog"
